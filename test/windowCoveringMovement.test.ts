@@ -318,6 +318,11 @@ describe('WindowCoveringMovement', () => {
             expect(axis).to.include({ status: Opening, current: null, target: null });
         });
 
+        it('clears the target when a movement ends at an unknown position', () => {
+            const axis = new Axis(ACTUAL, 7000).command(2500).position(null).stop();
+            expect(axis).to.include({ status: Stopped, current: null, target: null });
+        });
+
         it('keeps the positions of an axis with ACTUAL on an unknown SET', () => {
             const axis = new Axis(ACTUAL, 7000).command(2500).level(null);
             expect(axis).to.include({ status: Opening, current: 7000, target: 2500 });

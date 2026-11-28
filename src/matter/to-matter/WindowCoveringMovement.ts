@@ -293,7 +293,7 @@ export class WindowCoveringMovement {
         this.#requested = false;
         this.#movingAtCommand = false;
         this.#sawStop = false;
-        return { status: Stopped, ...(position !== null ? { target: position } : {}), watchdog: 'clear' };
+        return { status: Stopped, target: position, watchdog: 'clear' };
     }
 }
 

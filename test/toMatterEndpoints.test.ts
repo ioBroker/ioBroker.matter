@@ -167,7 +167,11 @@ class MockAdapter {
     /** Lets every state write fail, as a refused write of the real adapter would. */
     failWrites = false;
 
+    /** While set, every state write waits for this promise, as a slow write of the real adapter would. */
+    heldWrites?: Promise<void>;
+
     async setForeignStateAsync(id: string, value: any): Promise<void> {
+        await this.heldWrites;
         if (this.failWrites) {
             throw new Error(`Write of ${id} refused`);
         }
@@ -1058,6 +1062,35 @@ describe('to-matter converters for type-detector v6 device types', function () {
             await mounted.adapter.pushValue('WORKING', false);
             expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(1000);
             expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('takes each DIRECTION_ENUM report with its own value while a SET write is pending', async () => {
+            const mounted = await mount(Types.blind, {
+                SET: percent(30),
+                ACTUAL: percent(30),
+                DIRECTION_ENUM: enumeration(['None', 'Up/Open', 'Down/Close', 'Unknown'], 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            let release = (): void => {};
+            mounted.adapter.heldWrites = new Promise(resolve => (release = resolve));
+            await goToLift(mounted, 2500);
+            const reports = [
+                mounted.adapter.pushValue('DIRECTION_ENUM', 1),
+                mounted.adapter.pushValue('DIRECTION_ENUM', 0),
+            ];
+            release();
+            await Promise.all(reports);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('shows an unknown SET of a blind without ACTUAL as an unknown position', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('SET', null);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(null);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(null);
+            await mounted.adapter.pushValue('SET', 30);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(7000);
         });
 
         it('reports no movement when the SET write fails', async () => {

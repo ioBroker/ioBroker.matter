@@ -58,6 +58,8 @@ type Phase = 'idle' | 'commanded' | 'moving';
  * | position changed (3)               | target := current (4)      | start (9), watchdog  | end if reached (5)         |
  * | SET changed to the Matter target   | -                          | -                    | -                          |
  * | SET changed, level without ACTUAL  | current := SET, end (1)    | same                 | same                       |
+ * | SET unknown, level without ACTUAL  | current, target := null    | same                 | same                       |
+ * | SET unknown, otherwise             | -                          | -                    | -                          |
  * | SET changed, otherwise             | command to SET             | same                 | same                       |
  * | signal opening / closing           | moving, not requested      | start (9)            | moving                     |
  * | signal working                     | moving, not requested (6)  | start (9)            | watchdog cleared           |
@@ -164,8 +166,12 @@ export class WindowCoveringMovement {
         return { status: this.status, ...follow, watchdog: 'start' };
     }
 
-    /** SET changed in ioBroker; `value` is the new SET, in 100ths of percent closed. */
-    levelChanged(context: MovementContext, value: number): MovementEffects {
+    /** SET changed in ioBroker; `value` is the new SET, in 100ths of percent closed, or null when it is unknown. */
+    levelChanged(context: MovementContext, value: number | null): MovementEffects {
+        if (value === null) {
+            // Without ACTUAL the SET is also the current position
+            return this.#config.actual ? { status: this.status } : { status: this.status, current: null, target: null };
+        }
         if (value === context.target) {
             return { status: this.status };
         }

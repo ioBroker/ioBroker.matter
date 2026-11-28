@@ -51,7 +51,7 @@ interface CoveringAxis {
 interface AxisRuntime {
     readonly axis: CoveringAxis;
     readonly movement: WindowCoveringMovement;
-    readonly signal?: () => SignalValue;
+    readonly hasSignal: boolean;
     watchdog?: ioBroker.Timeout;
     /** Counts the watchdog starts, so a callback of a replaced watchdog that is already queued does nothing. */
     watchdogRun: number;
@@ -153,13 +153,24 @@ function workingSignal(value: unknown): SignalValue {
     return value === false || value === 0 ? 'stopped' : undefined;
 }
 
+/** The state that reports the movement. */
+interface SignalSource {
+    readonly property: PropertyType.DirectionEnum | PropertyType.Working;
+    read(): unknown;
+    parse(value: unknown): SignalValue;
+}
+
 /** DIRECTION_ENUM, else WORKING. */
-function signalOf(device: BlindButtons | Blind): (() => SignalValue) | undefined {
+function signalSourceOf(device: BlindButtons | Blind): SignalSource | undefined {
     if (device.hasDirectionEnum()) {
-        return () => directionSignal(device.getDirectionEnum());
+        return {
+            property: PropertyType.DirectionEnum,
+            read: () => device.getDirectionEnum(),
+            parse: directionSignal,
+        };
     }
     if (device.hasWorking()) {
-        return () => workingSignal(device.getWorking());
+        return { property: PropertyType.Working, read: () => device.getWorking(), parse: workingSignal };
     }
     return undefined;
 }
@@ -177,14 +188,17 @@ function signalOf(device: BlindButtons | Blind): (() => SignalValue) | undefined
  * | TargetPosition..., OperationalStatus | see {@link WindowCoveringMovement}                                    |
  *
  * DIRECTION_ENUM or WORKING report the movement of the lift, or of the tilt of a blind without lift. A client that
- * sets the motor reversed swaps the OPEN and CLOSE buttons of the lift; matter.js reports it for the lift only. All inputs run through one queue, because a movement
- * decides from the Matter positions that the previous input wrote.
+ * sets the motor reversed swaps the OPEN and CLOSE buttons of the lift; matter.js reports it for the lift only. All
+ * inputs run through one queue, because a movement decides from the Matter positions that the previous input wrote.
  */
 export class BlindsToMatter extends GenericDeviceToMatter {
     readonly #ioBrokerDevice: BlindButtons | Blind;
     readonly #matterEndpoint: Endpoint<IoBrokerWindowCoveringDevice>;
     readonly #axes = new Map<MovementType, AxisRuntime>();
     readonly #WindowCoveringServer;
+    readonly #signalSource?: SignalSource;
+    /** The last reported signal, updated in queue order, so every input sees the signal of its own time. */
+    #signal: SignalValue;
     #queue: Promise<void> = Promise.resolve();
     #destroyed = false;
 
@@ -194,21 +208,21 @@ export class BlindsToMatter extends GenericDeviceToMatter {
         this.#ioBrokerDevice = ioBrokerDevice;
         const lift = liftOf(ioBrokerDevice);
         const tilt = tiltOf(ioBrokerDevice);
-        const signal = signalOf(ioBrokerDevice);
+        this.#signalSource = signalSourceOf(ioBrokerDevice);
         const signalAxis = lift ?? tilt;
         for (const axis of [lift, tilt]) {
             if (axis === undefined) {
                 continue;
             }
-            const axisSignal = axis === signalAxis ? signal : undefined;
+            const hasSignal = axis === signalAxis && this.#signalSource !== undefined;
             this.#axes.set(axis.type, {
                 axis,
-                signal: axisSignal,
+                hasSignal,
                 watchdogRun: 0,
                 movement: new WindowCoveringMovement({
                     level: axis.level !== undefined,
                     actual: axis.level?.hasActual ?? false,
-                    signal: axisSignal !== undefined,
+                    signal: hasSignal,
                 }),
             });
         }
@@ -266,13 +280,6 @@ export class BlindsToMatter extends GenericDeviceToMatter {
     async registerHandlersAndInitialize(): Promise<void> {
         await super.registerHandlersAndInitialize();
 
-        for (const runtime of this.#axes.values()) {
-            runtime.lastLevel = runtime.axis.level?.target();
-            const current = toMatterPosition(runtime.axis.level?.current());
-            const context = { current, target: current, signal: runtime.signal?.() };
-            await this.#apply(runtime, { ...runtime.movement.initialize(context), current });
-        }
-
         this.matterEvents.on(
             this.#matterEndpoint.events.ioBrokerEvents.windowCoveringTriggerMovement,
             async (type: MovementType, reversed: boolean, direction: MovementDirection, target?: number) => {
@@ -313,8 +320,22 @@ export class BlindsToMatter extends GenericDeviceToMatter {
                     break;
                 case PropertyType.DirectionEnum:
                 case PropertyType.Working:
-                    await this.#run(() => this.#signalChanged());
+                    if (event.property === this.#signalSource?.property) {
+                        const signal = this.#signalSource.parse(event.value);
+                        await this.#run(() => this.#signalChanged(signal));
+                    }
                     break;
+            }
+        });
+
+        // The handlers are registered first and the start runs in the queue, so a report during the start runs after it
+        await this.#run(async () => {
+            this.#signal = this.#signalSource?.parse(this.#signalSource.read());
+            for (const runtime of this.#axes.values()) {
+                runtime.lastLevel = runtime.axis.level?.target();
+                const current = toMatterPosition(runtime.axis.level?.current());
+                const context = { current, target: current, signal: runtime.hasSignal ? this.#signal : undefined };
+                await this.#apply(runtime, { ...runtime.movement.initialize(context), current });
             }
         });
     }
@@ -333,7 +354,7 @@ export class BlindsToMatter extends GenericDeviceToMatter {
         return {
             current: current !== undefined ? current : (matterCurrent ?? null),
             target: (lift ? state.targetPositionLiftPercent100ths : state.targetPositionTiltPercent100ths) ?? null,
-            signal: runtime.signal?.(),
+            signal: runtime.hasSignal ? this.#signal : undefined,
         };
     }
 
@@ -397,12 +418,11 @@ export class BlindsToMatter extends GenericDeviceToMatter {
     }
 
     async #levelChanged(runtime: AxisRuntime | undefined, value: unknown): Promise<void> {
-        const target = toMatterPosition(value);
-        if (runtime?.axis.level === undefined || target === null || value === runtime.lastLevel) {
+        if (runtime?.axis.level === undefined || value === runtime.lastLevel) {
             return;
         }
         runtime.lastLevel = typeof value === 'number' ? value : undefined;
-        await this.#apply(runtime, runtime.movement.levelChanged(this.#context(runtime), target));
+        await this.#apply(runtime, runtime.movement.levelChanged(this.#context(runtime), toMatterPosition(value)));
     }
 
     async #actualChanged(runtime: AxisRuntime | undefined, value: unknown): Promise<void> {
@@ -415,9 +435,10 @@ export class BlindsToMatter extends GenericDeviceToMatter {
         await this.#apply(runtime, { ...effects, current });
     }
 
-    async #signalChanged(): Promise<void> {
+    async #signalChanged(signal: SignalValue): Promise<void> {
+        this.#signal = signal;
         for (const runtime of this.#axes.values()) {
-            if (runtime.signal !== undefined) {
+            if (runtime.hasSignal) {
                 await this.#apply(runtime, runtime.movement.signalChanged(this.#context(runtime)));
             }
         }

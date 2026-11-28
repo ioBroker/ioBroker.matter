@@ -54,7 +54,7 @@ class Axis {
         return this.#apply(this.movement.positionChanged(this.context(), previous));
     }
 
-    level(value: number): this {
+    level(value: number | null): this {
         return this.#apply(this.movement.levelChanged(this.context(), value));
     }
 
@@ -310,6 +310,17 @@ describe('WindowCoveringMovement', () => {
         it('takes SET of an axis without ACTUAL as the position', () => {
             const axis = new Axis(SET_ONLY, 7000).level(4000);
             expect(axis).to.include({ status: Stopped, current: 4000, target: 4000 });
+        });
+
+        it('takes an unknown SET of an axis without ACTUAL as an unknown position, also while moving', () => {
+            const axis = new Axis({ level: true, actual: false, signal: true }, 7000).command(2500);
+            axis.signalTo('opening').level(null);
+            expect(axis).to.include({ status: Opening, current: null, target: null });
+        });
+
+        it('keeps the positions of an axis with ACTUAL on an unknown SET', () => {
+            const axis = new Axis(ACTUAL, 7000).command(2500).level(null);
+            expect(axis).to.include({ status: Opening, current: 7000, target: 2500 });
         });
 
         it('takes another SET as a command to it', () => {

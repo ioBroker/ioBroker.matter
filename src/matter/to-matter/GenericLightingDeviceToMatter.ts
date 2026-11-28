@@ -165,10 +165,7 @@ export abstract class GenericLightingDeviceToMatter extends GenericElectricityDa
         );
     }
 
-    /**
-     * Converts a percent to a valid Level Matter value, see {@link LightingLevel.fromPercent}. NaN, which an ioBroker
-     * state without a value gives, becomes the minimum level.
-     */
+    /** Converts a percent to a valid Level Matter value, see {@link LightingLevel.fromPercent}. */
     asMatterLevel(value: number): number {
         return LightingLevel.fromPercent(this.#ioBrokerDevice.cropValue(value, 0, 100));
     }

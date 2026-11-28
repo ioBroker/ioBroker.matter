@@ -31,8 +31,8 @@ const { Stopped, Opening, Closing } = WindowCovering.MovementStatus;
 
 /** A level state of an axis, in ioBroker percent: 100 is open. */
 interface AxisLevel {
-    /** The level of ACTUAL when the device has that state, else of SET. */
-    current(): number | undefined;
+    /** The level of ACTUAL when the device has that state, else of SET; null when the state holds no number. */
+    current(): number | null | undefined;
     /** The level of SET. */
     target(): number | undefined;
     readonly hasActual: boolean;
@@ -408,7 +408,7 @@ export class BlindsToMatter extends GenericDeviceToMatter {
             } else if (axis.level?.hasActual) {
                 // Without an ACTUAL state the position is the last target, so there is nothing to stop
                 const current = axis.level.current();
-                if (current !== undefined) {
+                if (typeof current === 'number') {
                     await this.#setLevel(runtime, current);
                 }
             }

@@ -31,6 +31,7 @@ import {
 import { StateType, Types } from '@iobroker/type-detector';
 import DeviceFactory from '../src/lib/DeviceFactory';
 import { PropertyType } from '../src/lib/devices/DeviceStateObject';
+import { Blind } from '../src/lib/devices/Blind';
 import type { DetectedDevice, DeviceOptions, GenericDevice } from '../src/lib/devices/GenericDevice';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
@@ -1259,6 +1260,21 @@ describe('to-matter converters for type-detector v6 device types', function () {
             await command(mounted, agent => agent.get(LiftCovering).stopMotion());
             expect(await stateValue(mounted, 'SET')).to.equal(50);
             expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(5000);
+        });
+
+        it('reads a null ACTUAL as unknown and leaves SET alone on StopMotion', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 2500);
+            await mounted.adapter.pushValue('ACTUAL', null);
+            if (!(mounted.device instanceof Blind)) {
+                throw new Error('a blind is expected');
+            }
+            expect(mounted.device.getLevelActual()).to.equal(null);
+            await command(mounted, agent => agent.get(LiftCovering).stopMotion());
+            expect(await stateValue(mounted, 'SET')).to.equal(75);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(null);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
         });
 
         it('presses OPEN for a lift without level and reports no movement it cannot follow', async () => {

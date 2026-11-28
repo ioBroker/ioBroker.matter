@@ -20,6 +20,7 @@ import { SubscribeManager } from '../src/lib/SubscribeManager';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
 import matterDeviceFabric from '../src/matter/to-matter/matterFactory';
 import type { GenericDeviceToMatter } from '../src/matter/to-matter/GenericDeviceToMatter';
+import { fromMatterPosition } from '../src/matter/to-iobroker/WindowCoveringToIoBroker';
 
 import type { BlindButtons } from '../src/lib/devices/BlindButtons';
 import type { Ct } from '../src/lib/devices/Ct';
@@ -285,6 +286,16 @@ describe('level conversions', function () {
 
     after(() => {
         Logger.defaultLogLevel = previousLogLevel;
+    });
+
+    describe('fromMatterPosition', () => {
+        it('turns 100ths of percent closed into percent open', () => {
+            expect(fromMatterPosition(2500)).to.equal(75);
+        });
+
+        it('leaves an unknown position unknown instead of open', () => {
+            expect(fromMatterPosition(null)).to.equal(undefined);
+        });
     });
 
     describe('MatterConverters.toMatterMeasurement', () => {

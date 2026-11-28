@@ -9,6 +9,14 @@ import { Blind } from '../../lib/devices/Blind';
 import { BlindButtons } from '../../lib/devices/BlindButtons';
 import type { MatterAdapter } from '../../main';
 
+/**
+ * Matter counts in 100ths of percent closed, ioBroker in percent open. An unknown (null) position gives undefined, so
+ * the ioBroker state keeps its last value.
+ */
+export function fromMatterPosition(percent100ths: number | null): number | undefined {
+    return percent100ths === null ? undefined : 100 - Math.round(percent100ths / 100);
+}
+
 export class WindowCoveringToIoBroker extends GenericElectricityDataDeviceToIoBroker {
     readonly #ioBrokerDevice: Blind | BlindButtons;
     #maintenanceState: { operational: boolean; maintenance: boolean } = { operational: false, maintenance: false };
@@ -122,7 +130,7 @@ export class WindowCoveringToIoBroker extends GenericElectricityDataDeviceToIoBr
                     this.updateWorkingStateForLift(value).catch(e =>
                         this.ioBrokerDevice.adapter.log.error(`Failed to update working state: ${e}`),
                     );
-                    return 100 - Math.round(value / 100);
+                    return fromMatterPosition(value);
                 },
                 changeHandler: async value => {
                     if (!features?.positionAwareLift) {
@@ -137,7 +145,7 @@ export class WindowCoveringToIoBroker extends GenericElectricityDataDeviceToIoBr
                 endpointId: this.appEndpoint.number,
                 clusterId: WindowCovering.id,
                 attributeName: 'currentPositionLiftPercent100ths',
-                convertValue: value => 100 - Math.round(value / 100),
+                convertValue: fromMatterPosition,
             });
 
             this.enableDeviceTypeStateForAttribute(PropertyType.Stop, {
@@ -175,7 +183,7 @@ export class WindowCoveringToIoBroker extends GenericElectricityDataDeviceToIoBr
                     this.updateWorkingStateForTilt(value).catch(e =>
                         this.ioBrokerDevice.adapter.log.error(`Failed to update working state: ${e}`),
                     );
-                    return 100 - Math.round(value / 100);
+                    return fromMatterPosition(value);
                 },
                 changeHandler: async value => {
                     if (!features?.positionAwareTilt) {
@@ -190,7 +198,7 @@ export class WindowCoveringToIoBroker extends GenericElectricityDataDeviceToIoBr
                 endpointId: this.appEndpoint.number,
                 clusterId: WindowCovering.id,
                 attributeName: 'currentPositionTiltPercent100ths',
-                convertValue: value => 100 - Math.round(value / 100),
+                convertValue: fromMatterPosition,
             });
         }
 

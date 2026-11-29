@@ -769,7 +769,8 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             if (changeHandler === undefined) {
                 return;
             }
-            if (event.value === undefined) {
+            // An unknown value is no command
+            if (event.value === undefined || event.value === null) {
                 return;
             }
             // Skip duplicate: same property with same value is already being handled

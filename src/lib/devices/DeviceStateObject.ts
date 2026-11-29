@@ -830,11 +830,12 @@ export class DeviceStateObject<T> extends EventEmitter {
             value = this.convertValue(value, true);
         }
 
-        // convert value to percent if realMin and realMax are set
         if (this.realMin !== undefined && this.realMax !== undefined) {
-            // convert values
-            value = parseFloat(value as string);
-            this.value = (((value - this.realMin) / (this.realMax - this.realMin)) * 100) as T;
+            const real = typeof value === 'number' ? value : typeof value === 'string' ? parseFloat(value) : NaN;
+            // A null or non-numeric state is an unknown value, not a percent
+            this.value = (
+                Number.isFinite(real) ? ((real - this.realMin) / (this.realMax - this.realMin)) * 100 : null
+            ) as T;
         } else {
             this.value = value as T;
         }

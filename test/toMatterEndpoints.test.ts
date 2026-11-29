@@ -340,6 +340,24 @@ async function clientFanControlWrite(mounted: Mounted, values: Record<string, un
     return refused;
 }
 
+/** Writes SystemMode as a remote client; returns the status of a refused write. */
+async function clientSystemModeWrite(mounted: Mounted, systemMode: Thermostat.SystemMode): Promise<Status | undefined> {
+    const [endpoint] = mounted.converter.matterEndpoints;
+    const thermostat = endpoint.behaviors.supported.thermostat;
+    try {
+        await remoteWriteContext(mounted.node).act(context => {
+            Object.assign(endpoint.agentFor(context).get(thermostat).state, { systemMode });
+        });
+    } catch (error) {
+        const status = StatusResponseError.of(error)?.code;
+        if (status === undefined) {
+            throw error;
+        }
+        return status;
+    }
+    return undefined;
+}
+
 async function stateValue(mounted: Mounted, name: string): Promise<unknown> {
     return (await mounted.adapter.getForeignStateAsync(mounted.adapter.idOf(name)))?.val;
 }
@@ -928,6 +946,207 @@ describe('to-matter converters for type-detector v6 device types', function () {
             await mounted.adapter.pushValue('POWER', false);
             expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.High);
             expect(endpoint.state.fanControl.percentCurrent).to.equal(0);
+        });
+    });
+
+    describe('Thermostat SystemMode', () => {
+        const SETPOINT: StateSpec = { type: 'number', val: 21, min: 5, max: 30, unit: '°C' };
+
+        function systemModeOf(mounted: Mounted): Thermostat.SystemMode {
+            const [endpoint] = endpointsOf(mounted);
+            return endpoint.stateOf(endpoint.behaviors.supported.thermostat).systemMode;
+        }
+
+        it('reports the MODE OFF of a thermostat as SystemMode Off, at start and on a change', async () => {
+            const mounted = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                MODE: enumeration(['HEAT', 'COOL', 'OFF'], 2),
+            });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+            await mounted.adapter.pushValue('MODE', 0);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Heat);
+            await mounted.adapter.pushValue('MODE', 2);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+        });
+
+        it('reports a thermostat with POWER and without MODE as heating again when POWER turns on', async () => {
+            const mounted = await mount(Types.thermostat, { SET: SETPOINT, POWER: bool(false) });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+            await mounted.adapter.pushValue('POWER', true);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Heat);
+            await mounted.adapter.pushValue('POWER', false);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+        });
+
+        it('refuses a SystemMode the thermostat cannot run with CONSTRAINT_ERROR', async () => {
+            const mounted = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                MODE: enumeration(['HEAT', 'COOL'], 0),
+            });
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Off)).to.equal(Status.ConstraintError);
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.FanOnly)).to.equal(
+                Status.ConstraintError,
+            );
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Dry)).to.equal(Status.ConstraintError);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Heat);
+            expect(await stateValue(mounted, 'MODE')).to.equal(0);
+        });
+
+        it('takes Off from a thermostat with POWER and FanOnly from one whose MODE lists it', async () => {
+            const mounted = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                POWER: bool(true),
+                MODE: enumeration(['HEAT', 'FAN_ONLY'], 0),
+            });
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.FanOnly)).to.equal(undefined);
+            expect(await stateValue(mounted, 'MODE')).to.equal(1);
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Off)).to.equal(undefined);
+            expect(await stateValue(mounted, 'POWER')).to.equal(false);
+        });
+
+        it('reports the MODE ECO of an air conditioner as SystemMode Auto', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_HEATING: SETPOINT,
+                SET_COOLING: { ...SETPOINT, val: 24 },
+                POWER: bool(true),
+                MODE: enumeration(['AUTO', 'COOL', 'HEAT', 'ECO'], 1),
+            });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Cool);
+            await mounted.adapter.pushValue('MODE', 3);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Auto);
+        });
+
+        it('refuses Dry from an air conditioner whose MODE does not list it', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: SETPOINT,
+                MODE: enumeration(['COOL', 'OFF'], 0),
+            });
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Dry)).to.equal(Status.ConstraintError);
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Off)).to.equal(undefined);
+            expect(await stateValue(mounted, 'MODE')).to.equal(1);
+        });
+
+        it('keeps the SystemMode of a thermostat when POWER becomes unknown', async () => {
+            const mounted = await mount(Types.thermostat, { SET: SETPOINT, POWER: bool(true) });
+            await mounted.adapter.pushValue('POWER', null);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Heat);
+        });
+
+        it('reports an air conditioner with POWER and without MODE as Off while off and cooling again when on', async () => {
+            const mounted = await mount(Types.airCondition, { SET_COOLING: SETPOINT, POWER: bool(false) });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+            await mounted.adapter.pushValue('POWER', true);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Cool);
+            await mounted.adapter.pushValue('POWER', null);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Cool);
+            await mounted.adapter.pushValue('POWER', false);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+        });
+
+        it('reports the MODE OFF of an air conditioner without POWER as Off also after a change', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: SETPOINT,
+                MODE: enumeration(['COOL', 'OFF'], 0),
+            });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Cool);
+            await mounted.adapter.pushValue('MODE', 1);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+        });
+
+        it('reports the MODE of a thermostat or air conditioner again when POWER turns on', async () => {
+            const thermostat = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                POWER: bool(true),
+                MODE: enumeration(['HEAT', 'COOL'], 1),
+            });
+            const airCondition = await mount(Types.airCondition, {
+                SET_HEATING: SETPOINT,
+                SET_COOLING: SETPOINT,
+                POWER: bool(true),
+                MODE: enumeration(['COOL', 'HEAT'], 1),
+            });
+            expect(systemModeOf(airCondition)).to.equal(Thermostat.SystemMode.Heat);
+            for (const mounted of [thermostat, airCondition]) {
+                const before = systemModeOf(mounted);
+                await mounted.adapter.pushValue('POWER', false);
+                expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+                await mounted.adapter.pushValue('POWER', true);
+                expect(systemModeOf(mounted)).to.equal(before);
+            }
+            expect(systemModeOf(thermostat)).to.equal(Thermostat.SystemMode.Cool);
+        });
+
+        it('falls back to the mode the device is built for, else to the other one, when POWER turns on', async () => {
+            const both = await mount(Types.airCondition, {
+                SET_HEATING: SETPOINT,
+                SET_COOLING: SETPOINT,
+                POWER: bool(false),
+            });
+            const heatOnly = await mount(Types.airCondition, { SET_HEATING: SETPOINT, POWER: bool(false) });
+            await both.adapter.pushValue('POWER', true);
+            await heatOnly.adapter.pushValue('POWER', true);
+            expect(systemModeOf(both)).to.equal(Thermostat.SystemMode.Cool);
+            expect(systemModeOf(heatOnly)).to.equal(Thermostat.SystemMode.Heat);
+        });
+
+        it('keeps the SystemMode for a MODE without a Matter mode', async () => {
+            const thermostat = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                MODE: enumeration(['HEAT', 'COOL', 'BOOST'], 1),
+            });
+            const airCondition = await mount(Types.airCondition, {
+                SET_COOLING: SETPOINT,
+                MODE: enumeration(['COOL', 'ECO'], 0),
+            });
+            await thermostat.adapter.pushValue('MODE', 2);
+            await airCondition.adapter.pushValue('MODE', 1);
+            expect(systemModeOf(thermostat)).to.equal(Thermostat.SystemMode.Cool);
+            expect(systemModeOf(airCondition)).to.equal(Thermostat.SystemMode.Cool);
+        });
+
+        it('writes Off to MODE of a thermostat without POWER, and only POWER for one whose MODE lacks OFF', async () => {
+            const modeOff = await mount(Types.thermostat, { SET: SETPOINT, MODE: enumeration(['HEAT', 'OFF'], 0) });
+            const powerOnly = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                POWER: bool(true),
+                MODE: enumeration(['HEAT', 'COOL'], 0),
+            });
+            expect(await clientSystemModeWrite(modeOff, Thermostat.SystemMode.Off)).to.equal(undefined);
+            expect(await stateValue(modeOff, 'MODE')).to.equal(1);
+            expect(await clientSystemModeWrite(powerOnly, Thermostat.SystemMode.Off)).to.equal(undefined);
+            expect(await stateValue(powerOnly, 'POWER')).to.equal(false);
+            expect(await stateValue(powerOnly, 'MODE')).to.equal(0);
+        });
+
+        it('crops a shared SET outside the limits also as the cooling setpoint', async () => {
+            const mounted = await mount(Types.thermostat, { SET: SETPOINT, MODE: enumeration(['HEAT', 'COOL'], 1) });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('SET', 35);
+            expect(endpoint.stateOf(endpoint.behaviors.supported.thermostat).occupiedCoolingSetpoint).to.equal(3000);
+        });
+
+        it('crops a SET outside the setpoint limits and keeps the setpoint when SET holds no number', async () => {
+            const mounted = await mount(Types.thermostat, { SET: SETPOINT });
+            const [endpoint] = endpointsOf(mounted);
+            const setpoint = (): number =>
+                endpoint.stateOf(endpoint.behaviors.supported.thermostat).occupiedHeatingSetpoint;
+            expect(setpoint()).to.equal(2100);
+            await mounted.adapter.pushValue('SET', 35);
+            expect(setpoint()).to.equal(3000);
+            await mounted.adapter.pushValue('SET', null);
+            expect(setpoint()).to.equal(3000);
+        });
+
+        it('crops a SET_COOLING outside the limits and keeps the setpoint when it holds no number', async () => {
+            const mounted = await mount(Types.airCondition, { SET_COOLING: SETPOINT, POWER: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            const setpoint = (): number =>
+                endpoint.stateOf(endpoint.behaviors.supported.thermostat).occupiedCoolingSetpoint;
+            await mounted.adapter.pushValue('SET_COOLING', 2);
+            expect(setpoint()).to.equal(500);
+            await mounted.adapter.pushValue('SET_COOLING', 24);
+            await mounted.adapter.pushValue('SET_COOLING', null);
+            expect(setpoint()).to.equal(2400);
         });
     });
 

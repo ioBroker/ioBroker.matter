@@ -1,10 +1,7 @@
 import type { DetectorState, StateType } from '@iobroker/type-detector';
 import { SubscribeManager } from '../SubscribeManager';
 import { EventEmitter } from 'events';
-
-function isFiniteNumber(value: unknown): value is number {
-    return typeof value === 'number' && Number.isFinite(value);
-}
+import { isFiniteNumber } from '../utils';
 
 export enum ValueType {
     String = 'string',

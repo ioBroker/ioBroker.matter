@@ -840,6 +840,13 @@
             "minSetpointDeadBand": 0,
             "occupiedCoolingSetpoint": 1800,
             "occupiedHeatingSetpoint": 1800,
+            "supportedSystemModes": [
+              4,
+              3,
+              1,
+              7,
+              8
+            ],
             "systemMode": 1,
             "useAutomaticModeManagement": false
           }
@@ -2314,6 +2321,13 @@
             "minSetpointDeadBand": 0,
             "occupiedCoolingSetpoint": 1800,
             "occupiedHeatingSetpoint": 1800,
+            "supportedSystemModes": [
+              4,
+              3,
+              1,
+              7,
+              8
+            ],
             "systemMode": 1,
             "useAutomaticModeManagement": false
           }

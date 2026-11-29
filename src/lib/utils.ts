@@ -1,6 +1,10 @@
 import { Bytes } from '@matter/main';
 import { createHash } from 'crypto';
 
+export function isFiniteNumber(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value);
+}
+
 /** MD5 hash a string */
 export function md5(str: string): string {
     return createHash('md5').update(str).digest('hex');

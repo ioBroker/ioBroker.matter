@@ -1,6 +1,7 @@
 import { Thermostat as MatterThermostat } from '@matter/main/clusters';
 import { SetpointKind } from '../lib/devices/ClimateControlDevice';
 import { MatterConverters } from './ConversionUtils';
+import { isFiniteNumber } from '../lib/utils';
 
 /** The device modes a Matter Thermostat cluster can represent, named independently of the device's own enum. */
 export interface ClimateModeMap<TMode extends string> {
@@ -108,6 +109,88 @@ export function deriveThermostatFeatures<TMode extends string>(
         autoModeIgnored: offersAuto && !canAutoMode,
         fallbackApplied,
     };
+}
+
+/**
+ * The SystemModes of one climate device and how its ioBroker modes map to them. A SystemMode is supported when the
+ * device can run it:
+ *
+ * | SystemMode    | supported when                                                |
+ * | ------------- | ------------------------------------------------------------- |
+ * | Heat / Cool   | the cluster has the Heating / Cooling feature (1)             |
+ * | Auto          | the cluster has the AutoMode feature                          |
+ * | Off           | the device has a POWER state, or MODE lists the off mode      |
+ * | FanOnly / Dry | MODE lists the fan only / dry mode                            |
+ * | others        | never                                                         |
+ *
+ * (1) Without any setpoint the cluster still has the fallback feature, so Heat or Cool is supported.
+ *
+ * A passthrough mode (e.g. Eco of an air conditioner) is reported as Auto when Auto is supported.
+ */
+export class SystemModeMapping<TMode extends string> {
+    readonly supported: MatterThermostat.SystemMode[];
+    /** The mode to report while no ioBroker mode gives one: Heat or Cool, as the device is primarily built for. */
+    readonly fallback: MatterThermostat.SystemMode;
+    readonly #modes = new Map<TMode, MatterThermostat.SystemMode>();
+
+    constructor(
+        options: ThermostatFeatureOptions<TMode>,
+        derivation: ThermostatFeatureDerivation<TMode>,
+        hasPower: boolean,
+    ) {
+        const { modeMap, passthroughModes } = options;
+        const { clusterModes, validModes } = derivation;
+        const { SystemMode, Feature } = MatterThermostat;
+        const supported = new Array<MatterThermostat.SystemMode>();
+        if (hasPower || validModes.includes(modeMap.off)) {
+            supported.push(SystemMode.Off);
+        }
+        if (clusterModes.includes(Feature.Heating)) {
+            supported.push(SystemMode.Heat);
+        }
+        if (clusterModes.includes(Feature.Cooling)) {
+            supported.push(SystemMode.Cool);
+        }
+        if (clusterModes.includes(Feature.AutoMode)) {
+            supported.push(SystemMode.Auto);
+        }
+        if (validModes.includes(modeMap.fanOnly)) {
+            supported.push(SystemMode.FanOnly);
+        }
+        if (validModes.includes(modeMap.dry)) {
+            supported.push(SystemMode.Dry);
+        }
+        this.supported = supported;
+
+        const preferHeat = options.fallbackFeature === Feature.Heating;
+        const first = preferHeat ? SystemMode.Heat : SystemMode.Cool;
+        this.fallback = supported.includes(first) ? first : preferHeat ? SystemMode.Cool : SystemMode.Heat;
+
+        const candidates: [TMode, MatterThermostat.SystemMode][] = [
+            [modeMap.off, SystemMode.Off],
+            [modeMap.heat, SystemMode.Heat],
+            [modeMap.cool, SystemMode.Cool],
+            [modeMap.auto, SystemMode.Auto],
+            [modeMap.fanOnly, SystemMode.FanOnly],
+            [modeMap.dry, SystemMode.Dry],
+            ...(passthroughModes ?? []).map((mode): [TMode, MatterThermostat.SystemMode] => [mode, SystemMode.Auto]),
+        ];
+        for (const [mode, systemMode] of candidates) {
+            if (supported.includes(systemMode) && !this.#modes.has(mode)) {
+                this.#modes.set(mode, systemMode);
+            }
+        }
+    }
+
+    /** The SystemMode for an ioBroker mode; undefined when the mode has none on this device. */
+    systemModeOf(mode: unknown): MatterThermostat.SystemMode | undefined {
+        for (const [known, systemMode] of this.#modes) {
+            if (known === mode) {
+                return systemMode;
+            }
+        }
+        return undefined;
+    }
 }
 
 /** What the Thermostat cluster itself permits, and the widest range to publish when the device declares none. */
@@ -338,16 +421,11 @@ export class ThermostatSetpointBridge {
             if (setpoint === undefined) {
                 continue;
             }
-            // A range the ioBroker state does not declare is unknown, not narrow: cropping to a display
-            // default would publish a setpoint the device never held, within limits that accept the real one
-            const declared = this.#device.getSetpointMinMax(kind);
-            const limits = {
-                min: Math.max(declared?.min ?? ABSOLUTE_SETPOINT_RANGE.min, ABSOLUTE_SETPOINT_RANGE.min),
-                max: Math.min(declared?.max ?? ABSOLUTE_SETPOINT_RANGE.max, ABSOLUTE_SETPOINT_RANGE.max),
-            };
+            const limits = this.#limits(kind);
             const heating = kind === SetpointKind.Heating;
-            data[heating ? 'occupiedHeatingSetpoint' : 'occupiedCoolingSetpoint'] = MatterConverters.toMatterHundredths(
-                this.#device.cropValue(setpoint, limits.min, limits.max, true),
+            data[heating ? 'occupiedHeatingSetpoint' : 'occupiedCoolingSetpoint'] = this.#toMatterSetpoint(
+                kind,
+                setpoint,
             );
             data[heating ? 'minHeatSetpointLimit' : 'minCoolSetpointLimit'] = MatterConverters.toMatterHundredths(
                 limits.min,
@@ -359,26 +437,56 @@ export class ThermostatSetpointBridge {
         return data;
     }
 
-    /** Reports the plain `SET` state, which only stands for a kind that has no dedicated state of its own. */
-    async applyLevelChange(value: number): Promise<void> {
+    /**
+     * Reports the plain `SET` state, which only stands for a kind that has no dedicated state of its own. A value that
+     * is no number leaves the setpoints unchanged, because the setpoint attributes are not nullable.
+     */
+    async applyLevelChange(value: unknown): Promise<void> {
+        if (!isFiniteNumber(value)) {
+            return;
+        }
         const systemMode = this.#options.readState().systemMode;
-        const matterValue = MatterConverters.toMatterHundredths(value);
         if (
             !this.#device.hasLevelHeating() &&
             (systemMode === MatterThermostat.SystemMode.Heat || systemMode === MatterThermostat.SystemMode.Auto)
         ) {
-            await this.#options.writeState({ occupiedHeatingSetpoint: matterValue });
+            await this.#options.writeState({
+                occupiedHeatingSetpoint: this.#toMatterSetpoint(SetpointKind.Heating, value),
+            });
         }
         if (
             !this.#device.hasLevelCooling() &&
             (systemMode === MatterThermostat.SystemMode.Cool || systemMode === MatterThermostat.SystemMode.Auto)
         ) {
-            await this.#options.writeState({ occupiedCoolingSetpoint: matterValue });
+            await this.#options.writeState({
+                occupiedCoolingSetpoint: this.#toMatterSetpoint(SetpointKind.Cooling, value),
+            });
         }
     }
 
-    /** Reports a dedicated `SET_HEATING`/`SET_COOLING` state. */
-    async applyDedicatedLevelChange(kind: SetpointKind, value: number): Promise<void> {
-        await this.#options.writeState(this.#patch(kind, MatterConverters.toMatterHundredths(value)));
+    /** Reports a dedicated `SET_HEATING`/`SET_COOLING` state; a value that is no number changes nothing. */
+    async applyDedicatedLevelChange(kind: SetpointKind, value: unknown): Promise<void> {
+        if (isFiniteNumber(value)) {
+            await this.#options.writeState(this.#patch(kind, this.#toMatterSetpoint(kind, value)));
+        }
+    }
+
+    /**
+     * The setpoint limits published for `kind`. A range the ioBroker state does not declare is unknown, not narrow:
+     * cropping to a display default would publish a setpoint the device never held, within limits that accept the
+     * real one.
+     */
+    #limits(kind: SetpointKind): { min: number; max: number } {
+        const declared = this.#device.getSetpointMinMax(kind);
+        return {
+            min: Math.max(declared?.min ?? ABSOLUTE_SETPOINT_RANGE.min, ABSOLUTE_SETPOINT_RANGE.min),
+            max: Math.min(declared?.max ?? ABSOLUTE_SETPOINT_RANGE.max, ABSOLUTE_SETPOINT_RANGE.max),
+        };
+    }
+
+    /** matter.js refuses a setpoint outside its limits, also from the adapter, so the value is cropped to them. */
+    #toMatterSetpoint(kind: SetpointKind, value: number): number {
+        const { min, max } = this.#limits(kind);
+        return MatterConverters.toMatterHundredths(this.#device.cropValue(value, min, max, true));
     }
 }

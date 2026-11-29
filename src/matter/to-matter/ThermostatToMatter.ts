@@ -3,19 +3,21 @@ import { HumiditySensorDevice, ThermostatDevice, OnOffPlugInUnitDevice } from '@
 import { Thermostat as MatterThermostat } from '@matter/main/clusters';
 import { SetpointKind } from '../../lib/devices/ClimateControlDevice';
 import { PropertyType } from '../../lib/devices/DeviceStateObject';
-import { ThermostatServer } from '@matter/main/behaviors';
 import { ThermostatMode, type Thermostat } from '../../lib/devices/Thermostat';
 import { GenericDeviceToMatter } from './GenericDeviceToMatter';
 import { IoBrokerEvents } from '../behaviors/IoBrokerEvents';
 import { IoIdentifyServer, IoPlugInUnitIdentifyServer } from '../behaviors/IdentifyServer';
 import { IoBrokerContext } from '../behaviors/IoBrokerContext';
+import { IoThermostatServer } from '../behaviors/IoThermostatServer';
 import { EventedOnOffPlugInUnitOnOffServer } from '../behaviors/EventedOnOffPlugInUnitOnOffServer';
 import { hasLocalActor } from '@matter/main/protocol';
 import { MatterConverters } from '../ConversionUtils';
 import {
     deriveThermostatFeatures,
+    SystemModeMapping,
     ThermostatSetpointBridge,
     thermostatInitialState,
+    type ThermostatFeatureOptions,
     type ThermostatSetpointState,
 } from '../ThermostatUtils';
 
@@ -38,6 +40,7 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
     readonly #matterEndpointBoost?: Endpoint<IoOnOffPlugInUnitDevice>;
     readonly #supportedModes: ThermostatMode[];
     readonly #validModes: ThermostatMode[];
+    readonly #systemModes: SystemModeMapping<ThermostatMode>;
     readonly #ThermostatServer;
     readonly #setpoints: ThermostatSetpointBridge;
 
@@ -46,7 +49,7 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
 
         this.#ioBrokerDevice = ioBrokerDevice;
 
-        const derivation = deriveThermostatFeatures<ThermostatMode>({
+        const modeOptions: ThermostatFeatureOptions<ThermostatMode> = {
             modes: this.#ioBrokerDevice.hasMode() ? this.#ioBrokerDevice.getModes() : [],
             modeMap: {
                 heat: ThermostatMode.Heat,
@@ -58,9 +61,11 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
             },
             supportedSetpointKinds: this.#ioBrokerDevice.supportedSetpointKinds(),
             fallbackFeature: MatterThermostat.Feature.Heating,
-        });
+        };
+        const derivation = deriveThermostatFeatures<ThermostatMode>(modeOptions);
         this.#supportedModes = derivation.supportedModes;
         this.#validModes = derivation.validModes;
+        this.#systemModes = new SystemModeMapping(modeOptions, derivation, this.#ioBrokerDevice.hasPower());
 
         if (derivation.autoModeIgnored) {
             this.#ioBrokerDevice.adapter.log.info(
@@ -84,7 +89,7 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
             `Valid Modes the adapter will react on from ioBroker Device: ${this.#validModes.length ? `"${this.#validModes.join('","')}"` : 'None, Mode state is ignored'}`,
         );
 
-        this.#ThermostatServer = ThermostatServer.with(...derivation.clusterModes);
+        this.#ThermostatServer = IoThermostatServer.with(...derivation.clusterModes);
         this.#matterEndpointThermostat = new Endpoint(IoThermostatDevice.with(this.#ThermostatServer), {
             id: `${uuid}-Thermostat`,
             ioBrokerContext: {
@@ -92,7 +97,10 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
                 adapter: ioBrokerDevice.adapter,
             },
             // Values are corrected later again with real values
-            thermostat: thermostatInitialState(derivation.clusterModes, SetpointKind.Heating),
+            thermostat: {
+                ...thermostatInitialState(derivation.clusterModes, SetpointKind.Heating),
+                supportedSystemModes: this.#systemModes.supported,
+            },
         });
         this.#setpoints = new ThermostatSetpointBridge({
             device: ioBrokerDevice,
@@ -130,23 +138,10 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
         return this.#ioBrokerDevice;
     }
 
-    #mapModeToMatter(mode: ThermostatMode | undefined): MatterThermostat.SystemMode | undefined {
-        // Writing towards Matter, so the cluster's own feature set decides, not what the adapter reacts to
-        if (mode === undefined || !this.#supportedModes.includes(mode)) {
-            return;
-        }
-        switch (mode) {
-            case ThermostatMode.Heat:
-                return MatterThermostat.SystemMode.Heat;
-            case ThermostatMode.Cool:
-                return MatterThermostat.SystemMode.Cool;
-            case ThermostatMode.Auto:
-                return MatterThermostat.SystemMode.Auto;
-            case ThermostatMode.FanOnly:
-                return MatterThermostat.SystemMode.FanOnly;
-            case ThermostatMode.Dry:
-                return MatterThermostat.SystemMode.Dry;
-        }
+    /** The SystemMode of a powered device: the one of its MODE, else the fallback, also for a MODE without one. */
+    #runningSystemMode(): MatterThermostat.SystemMode {
+        const mode = this.#ioBrokerDevice.hasMode() ? this.#ioBrokerDevice.getMode() : undefined;
+        return this.#systemModes.systemModeOf(mode) ?? this.#systemModes.fallback;
     }
 
     #readThermostatState(): ThermostatSetpointState {
@@ -167,23 +162,10 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
         await super.registerHandlersAndInitialize();
 
         const temperature = this.#ioBrokerDevice.hasTemperature() ? this.#ioBrokerDevice.getTemperature() : undefined;
-        let systemMode =
+        const systemMode =
             this.#ioBrokerDevice.hasPower() && !this.#ioBrokerDevice.getPower()
                 ? MatterThermostat.SystemMode.Off
-                : undefined;
-        if (systemMode === undefined && this.#ioBrokerDevice.hasMode()) {
-            systemMode = this.#mapModeToMatter(this.#ioBrokerDevice.getMode());
-        }
-        if (systemMode === undefined) {
-            systemMode = this.#supportedModes.includes(ThermostatMode.Heat)
-                ? MatterThermostat.SystemMode.Heat
-                : this.#supportedModes.includes(ThermostatMode.Cool)
-                  ? MatterThermostat.SystemMode.Cool
-                  : undefined;
-            if (systemMode === undefined) {
-                this.#ioBrokerDevice.adapter.log.error(`${this.uuid}: Could not determine SystemMode`);
-            }
-        }
+                : this.#runningSystemMode();
         const controlSequenceOfOperation =
             this.#supportedModes.includes(ThermostatMode.Heat) && this.#supportedModes.includes(ThermostatMode.Cool)
                 ? MatterThermostat.ControlSequenceOfOperation.CoolingAndHeating
@@ -213,12 +195,8 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
                         if (this.#ioBrokerDevice.hasPower() && this.#ioBrokerDevice.getPower()) {
                             await this.#ioBrokerDevice.setPower(false);
                         }
-                        if (this.#supportedModes.includes(ThermostatMode.Off) && this.#ioBrokerDevice.hasMode()) {
+                        if (this.#ioBrokerDevice.hasMode() && this.#validModes.includes(ThermostatMode.Off)) {
                             await this.#ioBrokerDevice.setMode(ThermostatMode.Off);
-                        } else {
-                            this.#ioBrokerDevice.adapter.log.info(
-                                `${this.uuid}: SystemMode changed to Off, but no mode available to set`,
-                            );
                         }
                         break;
                     case MatterThermostat.SystemMode.Heat: {
@@ -340,31 +318,22 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
                     break;
                 }
                 case PropertyType.Level:
-                    await this.#setpoints.applyLevelChange(event.value as number);
+                    await this.#setpoints.applyLevelChange(event.value);
                     break;
                 case PropertyType.LevelHeating:
-                    await this.#setpoints.applyDedicatedLevelChange(SetpointKind.Heating, event.value as number);
+                    await this.#setpoints.applyDedicatedLevelChange(SetpointKind.Heating, event.value);
                     break;
                 case PropertyType.LevelCooling:
-                    await this.#setpoints.applyDedicatedLevelChange(SetpointKind.Cooling, event.value as number);
+                    await this.#setpoints.applyDedicatedLevelChange(SetpointKind.Cooling, event.value);
                     break;
-                case PropertyType.Power: {
-                    let systemMode = event.value ? undefined : MatterThermostat.SystemMode.Off;
-                    if (event.value && this.#ioBrokerDevice.hasMode()) {
-                        const mode = this.#ioBrokerDevice.getMode();
-                        const mappedMode = this.#mapModeToMatter(mode);
-                        if (mappedMode == undefined) {
-                            return;
-                        }
-                        systemMode = mappedMode;
+                case PropertyType.Power:
+                    if (event.value === null) {
+                        break;
                     }
-                    if (systemMode !== undefined) {
-                        await this.#matterEndpointThermostat.setStateOf(this.#ThermostatServer, {
-                            systemMode,
-                        });
-                    }
+                    await this.#matterEndpointThermostat.setStateOf(this.#ThermostatServer, {
+                        systemMode: event.value ? this.#runningSystemMode() : MatterThermostat.SystemMode.Off,
+                    });
                     break;
-                }
                 case PropertyType.Mode: {
                     if (this.ioBrokerDevice.hasPower() && !this.ioBrokerDevice.getPower()) {
                         // it is turned off, so do not report any mode changes
@@ -373,7 +342,7 @@ export class ThermostatToMatter extends GenericDeviceToMatter {
                     if (!this.#validModes.length) {
                         return;
                     }
-                    const systemMode = this.#mapModeToMatter(event.value as ThermostatMode);
+                    const systemMode = this.#systemModes.systemModeOf(event.value);
                     if (systemMode === undefined) {
                         return;
                     }

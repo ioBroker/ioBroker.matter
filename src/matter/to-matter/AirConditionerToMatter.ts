@@ -13,11 +13,14 @@ import { IoBrokerContext } from '../behaviors/IoBrokerContext';
 import { EventedOnOffPlugInUnitOnOffServer } from '../behaviors/EventedOnOffPlugInUnitOnOffServer';
 import { MatterConverters } from '../ConversionUtils';
 import { IoFanControlServer } from '../behaviors/IoFanControlServer';
+import { IoThermostatServer } from '../behaviors/IoThermostatServer';
 import { FanControlMapping, type IoBrokerFanStates } from './FanControlMapping';
 import {
     deriveThermostatFeatures,
+    SystemModeMapping,
     ThermostatSetpointBridge,
     thermostatInitialState,
+    type ThermostatFeatureOptions,
     type ThermostatSetpointState,
 } from '../ThermostatUtils';
 
@@ -54,13 +57,14 @@ export class AirConditionerToMatter extends GenericDeviceToMatter {
     readonly #fanControl?: FanControlMapping;
     readonly #supportedModes: AirConditionerMode[];
     readonly #validModes: AirConditionerMode[];
+    readonly #systemModes: SystemModeMapping<AirConditionerMode>;
     readonly #setpoints: ThermostatSetpointBridge;
 
     constructor(ioBrokerDevice: AirCondition, name: string, uuid: string) {
         super(name, uuid);
         this.#ioBrokerDevice = ioBrokerDevice;
 
-        const derivation = deriveThermostatFeatures<AirConditionerMode>({
+        const modeOptions: ThermostatFeatureOptions<AirConditionerMode> = {
             modes: this.#ioBrokerDevice.hasMode() ? this.#ioBrokerDevice.getModes() : [],
             modeMap: {
                 heat: AirConditionerMode.Heat,
@@ -74,9 +78,11 @@ export class AirConditionerToMatter extends GenericDeviceToMatter {
             // Matter has no Eco mode, controlled as Auto
             passthroughModes: [AirConditionerMode.Eco],
             fallbackFeature: MatterThermostat.Feature.Cooling,
-        });
+        };
+        const derivation = deriveThermostatFeatures<AirConditionerMode>(modeOptions);
         this.#supportedModes = derivation.supportedModes;
         this.#validModes = derivation.validModes;
+        this.#systemModes = new SystemModeMapping(modeOptions, derivation, this.#ioBrokerDevice.hasPower());
 
         if (derivation.autoModeIgnored) {
             this.#ioBrokerDevice.adapter.log.info(
@@ -94,9 +100,12 @@ export class AirConditionerToMatter extends GenericDeviceToMatter {
             );
         }
 
-        this.#thermostatServer = ThermostatServer.with(...derivation.clusterModes);
+        this.#thermostatServer = IoThermostatServer.with(...derivation.clusterModes);
 
-        const thermostatInit = thermostatInitialState(derivation.clusterModes, SetpointKind.Cooling);
+        const thermostatInit = {
+            ...thermostatInitialState(derivation.clusterModes, SetpointKind.Cooling),
+            supportedSystemModes: this.#systemModes.supported,
+        };
 
         if (
             ioBrokerDevice.hasSpeed() ||
@@ -174,28 +183,10 @@ export class AirConditionerToMatter extends GenericDeviceToMatter {
         return this.#ioBrokerDevice;
     }
 
-    #mapModeToMatter(mode: AirConditionerMode | undefined): MatterThermostat.SystemMode | undefined {
-        // Writing towards Matter, so the cluster's own feature set decides, not what the adapter reacts to
-        if (mode === undefined || !this.#supportedModes.includes(mode)) {
-            return;
-        }
-        switch (mode) {
-            case AirConditionerMode.Off:
-                return MatterThermostat.SystemMode.Off;
-            case AirConditionerMode.Heat:
-                return MatterThermostat.SystemMode.Heat;
-            case AirConditionerMode.Cool:
-                return MatterThermostat.SystemMode.Cool;
-            case AirConditionerMode.Auto:
-                return MatterThermostat.SystemMode.Auto;
-            case AirConditionerMode.FanOnly:
-                return MatterThermostat.SystemMode.FanOnly;
-            case AirConditionerMode.Dry:
-                return MatterThermostat.SystemMode.Dry;
-            case AirConditionerMode.Eco:
-                this.#ioBrokerDevice.adapter.log.info(`${this.uuid}: Matter has no Eco mode, reporting as Auto`);
-                return MatterThermostat.SystemMode.Auto;
-        }
+    /** The SystemMode of a powered device: the one of its MODE, else the fallback, also for a MODE without one. */
+    #runningSystemMode(): MatterThermostat.SystemMode {
+        const mode = this.#ioBrokerDevice.hasMode() ? this.#ioBrokerDevice.getMode() : undefined;
+        return this.#systemModes.systemModeOf(mode) ?? this.#systemModes.fallback;
     }
 
     /** First non-Off mode to use when an external "on" arrives for a device that only exposes a Mode state. */
@@ -268,25 +259,15 @@ export class AirConditionerToMatter extends GenericDeviceToMatter {
     async #initializeMatterState(): Promise<void> {
         const temperature = this.#ioBrokerDevice.hasTemperature() ? this.#ioBrokerDevice.getTemperature() : undefined;
 
-        let systemMode =
+        const systemMode =
             this.#ioBrokerDevice.hasPower() && !this.#ioBrokerDevice.getPower()
                 ? MatterThermostat.SystemMode.Off
-                : undefined;
-        if (systemMode === undefined && this.#ioBrokerDevice.hasMode()) {
-            systemMode = this.#mapModeToMatter(this.#ioBrokerDevice.getMode());
-        }
-        if (systemMode === undefined) {
-            systemMode = this.#supportedModes.includes(AirConditionerMode.Cool)
-                ? MatterThermostat.SystemMode.Cool
-                : this.#supportedModes.includes(AirConditionerMode.Heat)
-                  ? MatterThermostat.SystemMode.Heat
-                  : undefined;
-        }
+                : this.#runningSystemMode();
 
         await this.#matterEndpoint.setStateOf(this.#thermostatServer, {
             externalMeasuredIndoorTemperature:
                 MatterConverters.toMatterMeasurement(temperature, MatterConverters.toMatterHundredths) ?? undefined,
-            ...(systemMode !== undefined ? { systemMode } : {}),
+            systemMode,
         });
 
         const data = this.#setpoints.initialSetpointState();
@@ -496,31 +477,31 @@ export class AirConditionerToMatter extends GenericDeviceToMatter {
                     break;
                 }
                 case PropertyType.Level:
-                    await this.#setpoints.applyLevelChange(event.value as number);
+                    await this.#setpoints.applyLevelChange(event.value);
                     break;
                 case PropertyType.LevelHeating:
-                    await this.#setpoints.applyDedicatedLevelChange(SetpointKind.Heating, event.value as number);
+                    await this.#setpoints.applyDedicatedLevelChange(SetpointKind.Heating, event.value);
                     break;
                 case PropertyType.LevelCooling:
-                    await this.#setpoints.applyDedicatedLevelChange(SetpointKind.Cooling, event.value as number);
+                    await this.#setpoints.applyDedicatedLevelChange(SetpointKind.Cooling, event.value);
                     break;
                 case PropertyType.Power: {
+                    if (event.value === null) {
+                        break;
+                    }
                     const on = !!event.value;
                     await this.#matterEndpoint.setStateOf(OnOffServer, { onOff: on });
                     await this.#fanControl?.ioBrokerChanged();
-                    // Re-sync the active mode on power-on: Mode changes are suppressed while powered off
-                    if (on && this.#ioBrokerDevice.hasMode()) {
-                        const systemMode = this.#mapModeToMatter(this.#ioBrokerDevice.getMode());
-                        if (systemMode !== undefined) {
-                            await this.#matterEndpoint.setStateOf(this.#thermostatServer, { systemMode });
-                        }
-                    }
+                    // Mode changes are not reported while powered off, so the mode is synced again on power-on
+                    await this.#matterEndpoint.setStateOf(this.#thermostatServer, {
+                        systemMode: on ? this.#runningSystemMode() : MatterThermostat.SystemMode.Off,
+                    });
                     break;
                 }
                 case PropertyType.Mode: {
                     await this.#fanControl?.ioBrokerChanged();
-                    const mode = event.value as AirConditionerMode;
-                    const systemMode = this.#mapModeToMatter(mode);
+                    const mode = event.value;
+                    const systemMode = this.#systemModes.systemModeOf(mode);
                     if (systemMode === undefined) {
                         return;
                     }
@@ -532,11 +513,8 @@ export class AirConditionerToMatter extends GenericDeviceToMatter {
                         await this.#matterEndpoint.setStateOf(this.#thermostatServer, { systemMode });
                     } else {
                         // Mode-only device: MODE drives both OnOff and the active system mode
-                        const on = mode !== AirConditionerMode.Off;
-                        await this.#matterEndpoint.setStateOf(OnOffServer, { onOff: on });
-                        if (on) {
-                            await this.#matterEndpoint.setStateOf(this.#thermostatServer, { systemMode });
-                        }
+                        await this.#matterEndpoint.setStateOf(OnOffServer, { onOff: mode !== AirConditionerMode.Off });
+                        await this.#matterEndpoint.setStateOf(this.#thermostatServer, { systemMode });
                     }
                     break;
                 }

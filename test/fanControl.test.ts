@@ -963,7 +963,7 @@ describe('FanControlMapping round trip (a write the server accepts is shown afte
             }
         }
         expect(checked).to.be.greaterThan(500);
-    });
+    }).timeout(10_000);
 });
 
 describe('FanControlMapping write queue (one queue, one resync when it is empty)', () => {

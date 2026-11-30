@@ -217,6 +217,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Fixed a light staying in identify mode after an identify effect; each effect has its own blink pattern
 * (@Apollon77) Door locks exposed to Matter apply the Matter door lock authorization, such as "no remote lock/unlock". Ensure "unbolt", "unlock" for locks with an open state, and auto-relock work
 * (@Apollon77) Robot vacuum cleaners: Matter robotic vacuum cleaners are mapped to the ioBroker vacuumCleaner type in controller mode, and ioBroker vacuum cleaners can be exposed to Matter (without cleaning phase and progress)
+* (@Apollon77) Robot vacuum cleaners exposed to Matter declare the DirectModeChange feature, as they accept mode changes while cleaning
 * (@Apollon77) Robot vacuum cleaners exposed to Matter report the end of a cleaning run with the OperationCompletion event
 * (@Apollon77) Updated the type detector to v6 and added its new device types (air purifier, air quality, CO alarm, contact, electricity, fan, flow, pressure, pump) in bridge/device mode and controller mode
 * (@Apollon77) Added the new states type detector v6 exposes on existing device types, such as signal strength, separate heating and cooling setpoints, valve position and filter condition

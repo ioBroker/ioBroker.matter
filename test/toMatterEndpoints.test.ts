@@ -2162,6 +2162,25 @@ describe('to-matter converters for type-detector v6 device types', function () {
             expect(mounted.device.getPropertyValue(PropertyType.Mode)).to.equal('EXPRESS');
         });
 
+        it('declares DirectModeChange on both mode clusters, which matches taking mode changes while cleaning', async () => {
+            const mounted = await mount(Types.vacuumCleaner, {
+                POWER: bool(true),
+                RUN_MODE: enumeration(VACUUM_RUN_MODES, 1),
+                MODE: enumeration(VACUUM_MODES, 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.rvcRunMode.currentMode).to.equal(1);
+            expect(endpoint.state.rvcRunMode.featureMap.directModeChange).to.equal(true);
+            expect(endpoint.state.rvcCleanMode.featureMap.directModeChange).to.equal(true);
+
+            const clean = await invoke(endpoint, 'rvcCleanMode', 'changeToMode', { newMode: 2 });
+            expect(clean.status).to.equal(ModeBase.ModeChangeStatus.Success);
+            expect(mounted.device.getPropertyValue(PropertyType.Mode)).to.equal('QUIET');
+            const run = await invoke(endpoint, 'rvcRunMode', 'changeToMode', { newMode: 2 });
+            expect(run.status).to.equal(ModeBase.ModeChangeStatus.Success);
+            expect(mounted.device.getPropertyValue(PropertyType.RunMode)).to.equal('MAPPING');
+        });
+
         it('turns pause, resume and go home into the ioBroker button states', async () => {
             const mounted = await mount(Types.vacuumCleaner, {
                 POWER: bool(true),

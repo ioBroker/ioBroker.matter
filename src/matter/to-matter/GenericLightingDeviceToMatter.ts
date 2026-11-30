@@ -125,18 +125,23 @@ export abstract class GenericLightingDeviceToMatter extends GenericElectricityDa
         }
         this.matterEvents.on(
             this.#matterEndpoint.eventsOf(IoBrokerEvents).dimmerLevelControlled,
-            async (level, transitionTime) => {
+            async (level, transitionTime, offAtMinLevel) => {
                 if (!dimmable.hasDimmer()) {
                     await this.#matterEndpoint.setStateOf(EventedLightingLevelControlServer, {
                         currentLevel: LightingLevel.MAX,
                     });
+                    await mapping.matterLevelControlled(level, undefined, offAtMinLevel);
                     return;
                 }
-                await mapping.matterLevelControlled(level, async () => {
-                    if (dimmable.hasTransitionTime() && transitionTime !== null && transitionTime !== undefined) {
-                        await dimmable.setTransitionTime(transitionTime * 100);
-                    }
-                });
+                await mapping.matterLevelControlled(
+                    level,
+                    async () => {
+                        if (dimmable.hasTransitionTime() && transitionTime !== null && transitionTime !== undefined) {
+                            await dimmable.setTransitionTime(transitionTime * 100);
+                        }
+                    },
+                    offAtMinLevel,
+                );
             },
         );
     }

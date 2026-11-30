@@ -77,7 +77,9 @@ class EventedPumpLevelControlServer extends LevelControlServer {
         if (transitionTime == undefined || transitionTime === 0) {
             this.state.currentLevel = level;
         }
-        this.endpoint.act(agent => agent.get(IoBrokerEvents).events.dimmerLevelControlled.emit(level, transitionTime));
+        this.endpoint.act(agent =>
+            agent.get(IoBrokerEvents).events.dimmerLevelControlled.emit(level, transitionTime, false),
+        );
     }
 }
 

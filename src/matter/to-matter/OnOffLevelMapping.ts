@@ -38,6 +38,7 @@ export interface MatterOnOffLevelState {
  * | Matter OnOff -> true   | power = true if writable; a level of 0 becomes the level the device turns on at |
  * | Matter OnOff -> false  | power = false if writable, otherwise level = 0                                  |
  * | Matter level command   | level = commanded level                                                         |
+ * | ioBroker level <= mark | as Matter OnOff -> false, while a level command that turns off is pending       |
  *
  * The Matter OnOff rows are for changes of the OnOff attribute that this mapping did not write: On/Off/Toggle
  * commands, timers of the OnOff cluster and the on/off part of level commands "with on/off". A change to the
@@ -49,6 +50,12 @@ export interface MatterOnOffLevelState {
  * before its level, so at ioBroker level 0 the old level is written first and then the commanded one. A level state
  * without a value (null or not a number) does not turn the device off and does not set CurrentLevel. A speaker passes
  * "not muted" as power.
+ *
+ * A "with on/off" level command to MinLevel turns the device off (Level Control 1.6.7.6). The ioBroker device runs
+ * the transition, so the command stays pending until ioBroker reports a level at or below the commanded one. A
+ * device already at that level, or without a level state, turns off at once. The next level command that reaches this mapping, a Matter OnOff
+ * change or a change of the ioBroker power value drops the pending command. A Stop
+ * and a level command to the current CurrentLevel do not reach this mapping, so they do not drop it.
  */
 export class OnOffLevelMapping {
     readonly #ioBroker: IoBrokerOnOffLevelStates;
@@ -56,6 +63,8 @@ export class OnOffLevelMapping {
     readonly #scale: LevelScale;
     #power?: boolean;
     #level?: number;
+    /** Percent at or below which the device turns off, while a level command that turns it off is pending. */
+    #offAtPercent?: number;
     #ioBrokerWrites = Promise.resolve();
 
     constructor(ioBroker: IoBrokerOnOffLevelStates, matter: MatterOnOffLevelState, scale: LevelScale) {
@@ -86,14 +95,21 @@ export class OnOffLevelMapping {
     }
 
     async ioBrokerPowerChanged(on: boolean): Promise<void> {
+        if (on !== this.#power) {
+            this.#offAtPercent = undefined;
+        }
         this.#power = on;
         await this.#writeOnOff();
     }
 
     /** @param value the new level state value; anything but a number means "no value" */
     async ioBrokerLevelChanged(value: unknown): Promise<void> {
-        this.#level = levelValue(value);
+        const level = levelValue(value);
+        this.#level = level;
         await this.#updateCurrentLevel();
+        if (this.#offAtPercent !== undefined && level !== undefined && level <= this.#offAtPercent) {
+            await this.matterOnOffChanged(false);
+        }
         await this.#writeOnOff();
     }
 
@@ -103,6 +119,7 @@ export class OnOffLevelMapping {
      * @param on the new OnOff value
      */
     async matterOnOffChanged(on: boolean): Promise<void> {
+        this.#offAtPercent = undefined;
         if (on === this.onOff) {
             return;
         }
@@ -134,14 +151,25 @@ export class OnOffLevelMapping {
      *
      * @param level the CurrentLevel the command moves to
      * @param beforeLevelWrite runs right before the ioBroker level write, e.g. to write the transition time first
+     * @param offAtMinLevel the command turns the device off once the ioBroker level reaches `level`, or at once
+     *   without a level state
      */
-    async matterLevelControlled(level: number, beforeLevelWrite?: () => Promise<void>): Promise<void> {
+    async matterLevelControlled(
+        level: number,
+        beforeLevelWrite?: () => Promise<void>,
+        offAtMinLevel = false,
+    ): Promise<void> {
         const levelState = this.#ioBroker.level;
         if (levelState === undefined) {
+            if (offAtMinLevel) {
+                await this.#turnOff();
+            }
             return;
         }
         const onOff = this.onOff;
         const percent = this.#scale.toPercent(level);
+        const reached = this.#level !== undefined && this.#level <= percent;
+        this.#offAtPercent = offAtMinLevel ? percent : undefined;
         this.#level = percent;
         const write = this.#writeIoBroker(async () => {
             await beforeLevelWrite?.();
@@ -151,6 +179,15 @@ export class OnOffLevelMapping {
             await this.#writeOnOff();
         }
         await write;
+        if (offAtMinLevel && reached) {
+            await this.#turnOff();
+        }
+    }
+
+    /** Turns the device off as a Matter Off does and writes the resulting OnOff. */
+    async #turnOff(): Promise<void> {
+        await this.matterOnOffChanged(false);
+        await this.#writeOnOff();
     }
 
     async #writeOnOff(): Promise<void> {

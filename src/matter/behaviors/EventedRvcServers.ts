@@ -5,7 +5,7 @@ import {
     RvcOperationalStateServer,
     RvcRunModeServer,
 } from '@matter/main/behaviors';
-import { ModeBase, OperationalState, RvcOperationalState } from '@matter/main/clusters';
+import { ModeBase, OperationalState, RvcCleanMode, RvcOperationalState, RvcRunMode } from '@matter/main/clusters';
 
 /** The states in which a cleaning operation is in progress; leaving them ends it. */
 const OPERATION_IN_PROGRESS = new Set<RvcOperationalState.OperationalState>([
@@ -105,7 +105,11 @@ export class IoRvcOperationalStateServerWithPauseAndGoHome extends IoRvcOperatio
     }
 }
 
-export class IoRvcRunModeServer extends RvcRunModeServer {
+/**
+ * Declares DirectModeChange (7.2.4.1): a run mode change is only a write of the ioBroker state, so it works the same
+ * while the robot runs, and the cluster must not answer it with InvalidInMode.
+ */
+export class IoRvcRunModeServer extends RvcRunModeServer.with(RvcRunMode.Feature.DirectModeChange) {
     declare events: IoRvcRunModeServer.Events;
 
     override changeToMode(request: ModeBase.ChangeToModeRequest): MaybePromise<ModeBase.ChangeToModeResponse> {
@@ -124,7 +128,8 @@ export namespace IoRvcRunModeServer {
     }
 }
 
-export class IoRvcCleanModeServer extends RvcCleanModeServer {
+/** Declares DirectModeChange (7.3.4.1), for the same reason as {@link IoRvcRunModeServer}. */
+export class IoRvcCleanModeServer extends RvcCleanModeServer.with(RvcCleanMode.Feature.DirectModeChange) {
     declare events: IoRvcCleanModeServer.Events;
 
     override changeToMode(request: ModeBase.ChangeToModeRequest): MaybePromise<ModeBase.ChangeToModeResponse> {

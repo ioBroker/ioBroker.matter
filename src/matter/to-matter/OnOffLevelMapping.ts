@@ -53,9 +53,10 @@ export interface MatterOnOffLevelState {
  *
  * A "with on/off" level command to MinLevel turns the device off (Level Control 1.6.7.6). The ioBroker device runs
  * the transition, so the command stays pending until ioBroker reports a level at or below the commanded one. A
- * device already at that level, or without a level state, turns off at once. The next level command that reaches this mapping, a Matter OnOff
- * change or a change of the ioBroker power value drops the pending command. A Stop
- * and a level command to the current CurrentLevel do not reach this mapping, so they do not drop it.
+ * device that ioBroker already reported at that level, with no write to a higher level pending, or a device without
+ * a level state turns off at once without a level write. The next level command that reaches this mapping, a Matter
+ * OnOff change or a change of the ioBroker power value drops the pending command. A Stop and a level command to the
+ * current CurrentLevel do not reach this mapping, so they do not drop it.
  */
 export class OnOffLevelMapping {
     readonly #ioBroker: IoBrokerOnOffLevelStates;
@@ -63,6 +64,8 @@ export class OnOffLevelMapping {
     readonly #scale: LevelScale;
     #power?: boolean;
     #level?: number;
+    /** The last level ioBroker reported; `#level` also holds levels written to ioBroker and not confirmed yet. */
+    #reportedLevel?: number;
     /** Percent at or below which the device turns off, while a level command that turns it off is pending. */
     #offAtPercent?: number;
     #ioBrokerWrites = Promise.resolve();
@@ -87,6 +90,7 @@ export class OnOffLevelMapping {
     async initialize(): Promise<void> {
         this.#power = this.#ioBroker.power?.get();
         this.#level = levelValue(this.#ioBroker.level?.get());
+        this.#reportedLevel = this.#level;
         const wroteLevel = await this.#updateCurrentLevel();
         if (!wroteLevel && this.#ioBroker.level !== undefined && typeof this.#matter.currentLevel() !== 'number') {
             await this.#matter.setCurrentLevel(this.#scale.fromPercent(100));
@@ -106,6 +110,7 @@ export class OnOffLevelMapping {
     async ioBrokerLevelChanged(value: unknown): Promise<void> {
         const level = levelValue(value);
         this.#level = level;
+        this.#reportedLevel = level;
         await this.#updateCurrentLevel();
         if (this.#offAtPercent !== undefined && level !== undefined && level <= this.#offAtPercent) {
             await this.matterOnOffChanged(false);
@@ -151,8 +156,9 @@ export class OnOffLevelMapping {
      *
      * @param level the CurrentLevel the command moves to
      * @param beforeLevelWrite runs right before the ioBroker level write, e.g. to write the transition time first
-     * @param offAtMinLevel the command turns the device off once the ioBroker level reaches `level`, or at once
-     *   without a level state
+     * @param offAtMinLevel the command turns the device off once the ioBroker level reaches `level`; at once, without a
+     *   level write, when ioBroker already reported that level and no higher level write is pending, or the device has
+     *   no level state
      */
     async matterLevelControlled(
         level: number,
@@ -166,9 +172,12 @@ export class OnOffLevelMapping {
             }
             return;
         }
-        const onOff = this.onOff;
         const percent = this.#scale.toPercent(level);
-        const reached = this.#level !== undefined && this.#level <= percent;
+        if (offAtMinLevel && this.#reachedPercent(percent)) {
+            await this.#turnOff();
+            return;
+        }
+        const onOff = this.onOff;
         this.#offAtPercent = offAtMinLevel ? percent : undefined;
         this.#level = percent;
         const write = this.#writeIoBroker(async () => {
@@ -179,9 +188,13 @@ export class OnOffLevelMapping {
             await this.#writeOnOff();
         }
         await write;
-        if (offAtMinLevel && reached) {
-            await this.#turnOff();
-        }
+    }
+
+    /** Whether ioBroker reported a level at or below `percent` and no write to a higher level is pending. */
+    #reachedPercent(percent: number): boolean {
+        const reported = this.#reportedLevel;
+        const latest = this.#level;
+        return reported !== undefined && reported <= percent && latest !== undefined && latest <= percent;
     }
 
     /** Turns the device off as a Matter Off does and writes the resulting OnOff. */

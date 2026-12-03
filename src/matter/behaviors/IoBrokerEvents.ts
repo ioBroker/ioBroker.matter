@@ -15,7 +15,10 @@ export namespace IoBrokerEvents {
         onOffControlled = new Observable<[boolean]>();
 
         // LevelControl cluster events
-        dimmerLevelControlled = new Observable<[level: number, transitionTime: number | null | undefined]>();
+        /** `offAtMinLevel`: the command turns the device off once its level reaches MinLevel (Level Control 1.6.7.6). */
+        dimmerLevelControlled = new Observable<
+            [level: number, transitionTime: number | null | undefined, offAtMinLevel: boolean]
+        >();
 
         // ColorControl cluster events
         colorTemperatureControlled = new Observable<

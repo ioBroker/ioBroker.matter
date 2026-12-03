@@ -2166,6 +2166,20 @@ class Controller implements GeneralNode {
                     this.#unwatchAllPeers();
                 },
             },
+            // First, so they are written even when the slower steps below do not finish before the process ends;
+            // no report can set them again once the observers above are closed
+            {
+                what: 'connection states',
+                run: () =>
+                    runShutdownSteps(
+                        [...this.#nodes.values()].map(node => ({
+                            what: `connection state of node ${node.logLabel}`,
+                            run: () => node.setDisconnected(),
+                        })),
+                        (what, error) =>
+                            this.#adapter.log.warn(`Error writing ${what}: ${inspect(error, { depth: 10 })}`),
+                    ),
+            },
             {
                 what: 'discovery',
                 run: async () => {
@@ -2226,7 +2240,7 @@ class Controller implements GeneralNode {
                     await runShutdownSteps(
                         [...this.#nodes.values()].map(node => ({
                             what: `node ${node.logLabel}`,
-                            run: () => node.destroy(),
+                            run: () => node.destroy({ keepConnectionState: true }),
                         })),
                         (what, error) =>
                             this.#adapter.log.warn(`Error stopping ${what}: ${inspect(error, { depth: 10 })}`),

@@ -169,6 +169,16 @@ export class MatterAdapter extends Adapter {
     }
 
     async shutDownMatterNodes(): Promise<void> {
+        // The controller first: it marks its nodes disconnected right away, before the slower bridges and devices
+        if (this.#controllerActionQueue.count > 0) {
+            this.#controllerActionQueue.clear();
+        }
+        try {
+            await this.#controller?.stop();
+        } catch (error) {
+            this.log.warn(`Error while stopping controller: ${error.stack}`);
+        }
+        this.#controller = undefined;
         for (const { device } of this.#devices.values()) {
             try {
                 await device?.destroy();
@@ -185,15 +195,6 @@ export class MatterAdapter extends Adapter {
             }
         }
         this.#bridges.clear();
-        if (this.#controllerActionQueue.count > 0) {
-            this.#controllerActionQueue.clear();
-        }
-        try {
-            await this.#controller?.stop();
-        } catch (error) {
-            this.log.warn(`Error while stopping controller: ${error.stack}`);
-        }
-        this.#controller = undefined;
     }
 
     async startUpMatterNodes(): Promise<void> {

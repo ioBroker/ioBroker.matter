@@ -999,15 +999,25 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             this.#pollTimeout = undefined;
         }
         this.#observers.close();
-        if (this.#hasBridgedReachabilityAttribute && !options?.keepConnectionState) {
-            // Unsubscribing must happen even when the connection state can no longer be written
-            try {
-                await this.#adapter.setState(this.#connectionStateId, { val: false, ack: true });
-            } catch (error) {
-                this.#adapter.log.warn(`Error setting connection state ${this.#connectionStateId}: ${error}`);
-            }
+        if (!options?.keepConnectionState) {
+            await this.setDisconnected();
         }
         return this.ioBrokerDevice.destroy();
+    }
+
+    /**
+     * Writes the device's own connection state false, as a disconnect does; a device without one shows the
+     * connection state of its node. Never throws, so a teardown that calls it always continues.
+     */
+    async setDisconnected(): Promise<void> {
+        if (!this.#hasBridgedReachabilityAttribute) {
+            return;
+        }
+        try {
+            await this.#adapter.setState(this.#connectionStateId, { val: false, ack: true });
+        } catch (error) {
+            this.#adapter.log.warn(`Error setting connection state ${this.#connectionStateId}: ${error}`);
+        }
     }
 
     hasIdentify(): boolean {

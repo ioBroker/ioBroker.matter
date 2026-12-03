@@ -2,7 +2,7 @@ import { DeviceClassification, DeviceTypeModel, MatterModel, RequirementElement 
 import type { ClassExtends, Endpoint, ClientNode } from '@matter/main';
 import * as Devices from '@matter/main/devices';
 import * as Endpoints from '@matter/main/endpoints';
-import { DescriptorClient } from '@matter/main/behaviors';
+import { ColorControlClient, DescriptorClient, LevelControlClient } from '@matter/main/behaviors';
 import { formatPeerLogLabel } from '../nodeLogLabel';
 import { ContactSensorToIoBroker } from './ContactSensorToIoBroker';
 import { DimmableToIoBroker } from './DimmableToIoBroker';
@@ -143,6 +143,8 @@ async function ioBrokerDeviceFabric(
 
     let DeviceType: ClassExtends<GenericDeviceToIoBroker<any>>;
     let isSupportedDeviceType = true;
+    // Some devices declare a richer device type than they implement, e.g. an ExtendedColorLight without ColorControl
+    let lacksRequiredCluster = false;
     switch (primaryDeviceType?.deviceType.id) {
         case Devices.RoomAirConditionerDeviceDefinition.deviceType:
             DeviceType = AirConditionerToIoBroker;
@@ -154,20 +156,32 @@ async function ioBrokerDeviceFabric(
             DeviceType = AirQualitySensorToIoBroker;
             break;
         case Devices.ColorTemperatureLightDeviceDefinition.deviceType:
-            DeviceType = ExtendedColorLightToIoBroker; // Because it could be CT and Hue it is easier top map this way
+        case Devices.ExtendedColorLightDeviceDefinition.deviceType:
+            // One mapping for both, as a colour temperature light can also have hue and saturation
+            if (endpoint.behaviors.has(ColorControlClient)) {
+                DeviceType = ExtendedColorLightToIoBroker;
+            } else {
+                DeviceType = endpoint.behaviors.has(LevelControlClient) ? DimmableToIoBroker : OnOffLightToIoBroker;
+                lacksRequiredCluster = true;
+            }
             break;
         case Devices.ContactSensorDeviceDefinition.deviceType:
             DeviceType = ContactSensorToIoBroker;
             break;
         case Devices.DimmablePlugInUnitDeviceDefinition.deviceType:
         case Devices.DimmableLightDeviceDefinition.deviceType:
-            DeviceType = DimmableToIoBroker;
+            if (endpoint.behaviors.has(LevelControlClient)) {
+                DeviceType = DimmableToIoBroker;
+            } else {
+                DeviceType =
+                    primaryDeviceType.deviceType.id === Devices.DimmableLightDeviceDefinition.deviceType
+                        ? OnOffLightToIoBroker
+                        : OnOffPlugInUnitToIoBroker;
+                lacksRequiredCluster = true;
+            }
             break;
         case Devices.DoorLockDeviceDefinition.deviceType:
             DeviceType = DoorLockToIoBroker;
-            break;
-        case Devices.ExtendedColorLightDeviceDefinition.deviceType:
-            DeviceType = ExtendedColorLightToIoBroker;
             break;
         case Devices.FanDeviceDefinition.deviceType:
             DeviceType = FanToIoBroker;
@@ -235,19 +249,51 @@ async function ioBrokerDeviceFabric(
             DeviceType = UtilityOnlyToIoBroker;
             isSupportedDeviceType = false;
     }
-    const device = new DeviceType(
-        node,
-        endpoint,
-        rootEndpoint,
-        adapter,
-        fullEndpointDeviceBaseId,
-        mainDeviceTypeName,
-        defaultConnectionStateId,
-        endpointName,
-        isSupportedDeviceType,
-    );
-    await device.init();
-    return device;
+    if (lacksRequiredCluster) {
+        adapter.log.info(
+            `Node ${logLabel}: Endpoint ${endpoint.number} declares ${mainDeviceTypeName} but lacks a cluster it requires, so it is mapped by the clusters it has`,
+        );
+    }
+    const create = (
+        Type: ClassExtends<GenericDeviceToIoBroker<any>>,
+        supported: boolean,
+    ): GenericDeviceToIoBroker<any> =>
+        new Type(
+            node,
+            endpoint,
+            rootEndpoint,
+            adapter,
+            fullEndpointDeviceBaseId,
+            mainDeviceTypeName,
+            defaultConnectionStateId,
+            endpointName,
+            supported,
+        );
+
+    let device: GenericDeviceToIoBroker<any> | undefined;
+    try {
+        device = create(DeviceType, isSupportedDeviceType);
+        await device.init();
+        return device;
+    } catch (error) {
+        if (DeviceType === UtilityOnlyToIoBroker) {
+            throw error;
+        }
+        // A device that does not implement what its device type requires must not fail the whole node
+        adapter.log.warn(
+            `Node ${logLabel}: Endpoint ${endpoint.number} (${mainDeviceTypeName}) cannot be mapped: ${error}. Its clusters are exposed unmapped instead.`,
+        );
+        await device
+            ?.destroy()
+            .catch(destroyError =>
+                adapter.log.debug(
+                    `Node ${logLabel}: Cleaning up the failed mapping of endpoint ${endpoint.number}: ${destroyError}`,
+                ),
+            );
+    }
+    const fallback = create(UtilityOnlyToIoBroker, false);
+    await fallback.init();
+    return fallback;
 }
 
 export default ioBrokerDeviceFabric;

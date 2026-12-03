@@ -227,11 +227,7 @@ async function invoke(endpoint: Endpoint, command: string, request: Record<strin
     await endpoint.act((agent: any) => agent.colorControl[command]({ ...NO_OPTIONS, ...request }));
 }
 
-/**
- * Emits the event the colour control server sends for an xy command, with x and y in Matter units. A MoveToColor
- * command goes through `EventedTransitions`, which emits several x/y pairs for one command, so the xy tests drive
- * the converter handler directly.
- */
+/** Emits the event the colour control server sends for an xy command, with x and y in Matter units. */
 async function emitXyCommand(endpoint: Endpoint, x: number, y: number): Promise<void> {
     await endpoint.eventsOf(IoBrokerEvents).colorXyControlled.emit(x, y, 0);
 }
@@ -335,9 +331,77 @@ describe('colour commands from a Matter controller to an ioBroker light', functi
                 ON: { type: 'boolean', val: true },
             });
 
-            await emitXyCommand(endpoint, 32768, 16384);
+            await invoke(endpoint, 'moveToColor', { colorX: 32768, colorY: 16384, transitionTime: 10 });
+            await settle();
 
             expect(await waitForWrite(adapter, 'CIE')).to.equal('[0.5,0.25]');
+        });
+
+        it('sends one x/y pair per xy command, with the commanded x and y and the transition time', async () => {
+            const { endpoint } = await mount(Types.cie, {
+                CIE: { type: 'string', val: '[0.3,0.3]' },
+                ON: { type: 'boolean', val: true },
+            });
+            const sent = new Array<string>();
+            endpoint.eventsOf(IoBrokerEvents).colorXyControlled.on((x, y, transitionTime) => {
+                sent.push(`${x},${y},${transitionTime}`);
+            });
+
+            await invoke(endpoint, 'moveToColor', { colorX: 32768, colorY: 16384, transitionTime: 10 });
+            await invoke(endpoint, 'moveToColor', { colorX: 20000, colorY: 30000, transitionTime: 0 });
+            await invoke(endpoint, 'stepColor', { stepX: 1000, stepY: -1000, transitionTime: 5 });
+            await settle();
+
+            expect(sent).to.deep.equal(['32768,16384,10', '20000,30000,0', '21000,29000,5']);
+        });
+
+        it('sets CurrentX and CurrentY at once only for an xy command without transition time', async () => {
+            const { endpoint } = await mount(Types.cie, {
+                CIE: { type: 'string', val: '[0.3,0.3]' },
+                ON: { type: 'boolean', val: true },
+            });
+
+            await invoke(endpoint, 'moveToColor', { colorX: 32768, colorY: 16384, transitionTime: 10 });
+            await settle();
+            expect(colorControlState(endpoint)).to.include({ currentX: 19661, currentY: 19661 });
+            await invoke(endpoint, 'moveToColor', { colorX: 20000, colorY: 30000, transitionTime: 0 });
+            await settle();
+            expect(colorControlState(endpoint)).to.include({ currentX: 20000, currentY: 30000 });
+        });
+
+        it('limits a StepColor to the CurrentX and CurrentY range', async () => {
+            const { endpoint } = await mount(Types.cie, {
+                CIE: { type: 'string', val: '[0.6,0.3]' },
+                ON: { type: 'boolean', val: true },
+            });
+            const sent = new Array<string>();
+            endpoint.eventsOf(IoBrokerEvents).colorXyControlled.on((x, y) => {
+                sent.push(`${x},${y}`);
+            });
+
+            await invoke(endpoint, 'stepColor', { stepX: 26000, stepY: -30000, transitionTime: 0 });
+            await invoke(endpoint, 'stepColor', { stepX: -32768, stepY: 32767, transitionTime: 0 });
+            await invoke(endpoint, 'stepColor', { stepX: -32768, stepY: 32767, transitionTime: 0 });
+            await settle();
+
+            expect(sent).to.deep.equal(['65279,0', '32511,32767', '0,65279']);
+        });
+
+        it('sends nothing for a MoveColor, as the ioBroker device has no rate-based colour move', async () => {
+            const { endpoint } = await mount(Types.cie, {
+                CIE: { type: 'string', val: '[0.3,0.3]' },
+                ON: { type: 'boolean', val: true },
+            });
+            let sent = 0;
+            endpoint.eventsOf(IoBrokerEvents).colorXyControlled.on(() => {
+                sent++;
+            });
+
+            await invoke(endpoint, 'moveColor', { rateX: 1000, rateY: -1000 });
+            await settle();
+
+            expect(sent).to.equal(0);
+            expect(colorControlState(endpoint)).to.include({ currentX: 19661, currentY: 19661 });
         });
 
         it('ignores a colour temperature command when the device has no TEMPERATURE state', async () => {

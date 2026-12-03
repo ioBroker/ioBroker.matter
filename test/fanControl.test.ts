@@ -10,6 +10,8 @@ import {
     normalizeFanModeWrite,
     normalizeRockSettingWrite,
     percentSettingForFanMode,
+    rockSettingForSwing,
+    swingOfRock,
 } from '../src/matter/FanControlUtils';
 import { IoFanControlServer } from '../src/matter/behaviors/IoFanControlServer';
 import {
@@ -215,6 +217,53 @@ function fakeFan(options: FakeFanOptions): {
 
 const ALL_SPEEDS = [FanSpeed.Auto, FanSpeed.Low, FanSpeed.Medium, FanSpeed.High];
 const STEP_SPEEDS = [FanSpeed.Low, FanSpeed.Medium, FanSpeed.High];
+
+describe('controller swing and RockSetting', () => {
+    const only = (bit: 'rockLeftRight' | 'rockUpDown' | 'rockRound') => ({
+        rockLeftRight: bit === 'rockLeftRight',
+        rockUpDown: bit === 'rockUpDown',
+        rockRound: bit === 'rockRound',
+    });
+    const all = { rockLeftRight: true, rockUpDown: true, rockRound: true };
+
+    it('writes the requested direction when the device supports it, or when its support is unknown', () => {
+        expect(rockSettingForSwing(FanSwing.Horizontal, all)).to.deep.equal(only('rockLeftRight'));
+        expect(rockSettingForSwing(FanSwing.Vertical, all)).to.deep.equal(only('rockUpDown'));
+        expect(rockSettingForSwing(FanSwing.Vertical, undefined)).to.deep.equal(only('rockUpDown'));
+    });
+
+    it('falls back to a supported direction, so a device that rocks only round can swing', () => {
+        expect(rockSettingForSwing(FanSwing.Horizontal, only('rockRound'))).to.deep.equal(only('rockRound'));
+        expect(rockSettingForSwing(FanSwing.Vertical, only('rockRound'))).to.deep.equal(only('rockRound'));
+        expect(rockSettingForSwing(FanSwing.Vertical, only('rockLeftRight'))).to.deep.equal(only('rockLeftRight'));
+        expect(rockSettingForSwing(FanSwing.Horizontal, { ...only('rockUpDown'), rockRound: true })).to.deep.equal(
+            only('rockUpDown'),
+        );
+    });
+
+    it('clears every direction for stationary and auto, as Matter has no auto rocking', () => {
+        expect(rockSettingForSwing(FanSwing.Auto, all)).to.deep.equal({
+            rockLeftRight: false,
+            rockUpDown: false,
+            rockRound: false,
+        });
+        expect(rockSettingForSwing(FanSwing.Stationary, all)).to.deep.equal({
+            rockLeftRight: false,
+            rockUpDown: false,
+            rockRound: false,
+        });
+    });
+
+    it('reads a RockSetting as the ioBroker swing, with RockRound as vertical', () => {
+        expect(swingOfRock(only('rockLeftRight'))).to.equal(FanSwing.Horizontal);
+        expect(swingOfRock(only('rockUpDown'))).to.equal(FanSwing.Vertical);
+        expect(swingOfRock(only('rockRound'))).to.equal(FanSwing.Vertical);
+        expect(swingOfRock({ rockLeftRight: false, rockUpDown: false, rockRound: false })).to.equal(
+            FanSwing.Stationary,
+        );
+        expect(swingOfRock(null)).to.equal(FanSwing.Stationary);
+    });
+});
 
 describe('FanControlMapping (bridge: ioBroker fan states to Matter FanControl)', () => {
     describe('features', () => {

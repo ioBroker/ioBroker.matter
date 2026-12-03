@@ -102,11 +102,11 @@ import {
 import { identifyDeviceTypes } from './to-iobroker/ioBrokerFactory';
 import { changesNodeStructure, StructureRebuildTimer, type RebuildTimerHost } from './structureRebuild';
 import type { GeneralNode, MessageResponse } from './GeneralNode';
-import { inspect } from 'util';
-import { createReadStream } from 'fs';
-import { readdir, stat, mkdir, unlink } from 'fs/promises';
-import { Readable } from 'stream';
-import { join } from 'path';
+import { inspect } from 'node:util';
+import { createReadStream } from 'node:fs';
+import { readdir, stat, mkdir, unlink } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import { join } from 'node:path';
 import { OtaProviderEndpoint } from '@matter/main/endpoints';
 
 export interface ControllerCreateOptions {

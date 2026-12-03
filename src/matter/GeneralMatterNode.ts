@@ -49,7 +49,15 @@ import type { MatterControllerConfig } from '../ioBrokerTypes';
 import { SubscribeManager } from '../lib';
 import type { SubscribeCallback } from '../lib/SubscribeManager';
 import { TeardownRegistry } from '../lib/TeardownRegistry';
-import { bytesToIpV4, bytesToIpV6, bytesToMac, decamelize, toHex, toUpperCaseHex } from '../lib/utils';
+import {
+    bytesToIpV4,
+    bytesToIpV6,
+    bytesToMac,
+    commandHasFields,
+    decamelize,
+    toHex,
+    toUpperCaseHex,
+} from '../lib/utils';
 import type { MatterAdapter } from '../main';
 import type { GenericDeviceToIoBroker } from './to-iobroker/GenericDeviceToIoBroker';
 import ioBrokerDeviceFabric, { childEndpointsAreOwnDevices, identifyDeviceTypes } from './to-iobroker/ioBrokerFactory';
@@ -1598,7 +1606,7 @@ export class GeneralMatterNode {
                 const commandName = camelize(commandModel.name);
                 const commandBaseId = `${clusterBaseId}.commands.${commandName}`;
 
-                const hasArguments = commandModel.children?.length > 0;
+                const hasArguments = commandHasFields(commandModel);
 
                 await this.adapter.extendObjectAsync(commandBaseId, {
                     type: 'state',

@@ -4,6 +4,9 @@ import { IoBrokerEvents } from './IoBrokerEvents';
 import { ColorControl } from '@matter/main/clusters';
 import { EventedTransitions } from './EventedTransitions';
 
+/** Largest CurrentX/CurrentY value (Color Control 3.2.7.5/3.2.7.6). */
+const MAX_CIE_XY_VALUE = 0xfeff;
+
 export class EventedColorTemperatureColorControlServer extends ColorTemperatureLightRequirements.ColorControlServer {
     declare protected internal: EventedColorTemperatureColorControlServer.Internal;
 
@@ -83,7 +86,6 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
     override createTransitions<B extends Behavior>(config: Transitions.Configuration<B>): EventedTransitions<B> {
         const transitions = new EventedTransitions(this.endpoint, config);
         this.reactTo(transitions.colorTemperatureMireds$Changed, this.#setColorTemperatureMireds, { lock: true });
-        this.reactTo(transitions.currentXy$Changed, this.#setXy, { lock: true });
         return transitions;
     }
 
@@ -96,19 +98,6 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
         this.endpoint.act(agent =>
             agent.get(IoBrokerEvents).events.colorTemperatureControlled.emit(colorTemperatureMireds, transitionTime),
         );
-    }
-
-    #setXy(x: number | null, y: number | null): void {
-        if (x === null || y == null) {
-            return;
-        }
-        const transitionTime = this.internal.currentTransitionTime;
-        this.internal.currentTransitionTime = undefined;
-        if (transitionTime == undefined || transitionTime === 0) {
-            this.state.currentX = x;
-            this.state.currentY = y;
-        }
-        this.endpoint.act(agent => agent.get(IoBrokerEvents).events.colorXyControlled.emit(x, y, transitionTime));
     }
 
     override moveToColorTemperatureLogic(targetMireds: number, transitionTime: number): MaybePromise {
@@ -156,19 +145,25 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
         );
     }
 
+    /** The ioBroker device runs the transition, so it gets the target x and y together in one event. */
     override moveToColorLogic(targetX: number, targetY: number, transitionTime: number): MaybePromise {
-        this.internal.currentTransitionTime = transitionTime;
-        return super.moveToColorLogic(targetX, targetY, transitionTime);
-    }
-
-    override moveColorLogic(rateX: number, rateY: number): MaybePromise {
-        this.internal.currentTransitionTime = undefined;
-        return super.moveColorLogic(rateX, rateY);
+        return this.#controlXy(targetX, targetY, transitionTime);
     }
 
     override stepColorLogic(stepX: number, stepY: number, transitionTime: number): MaybePromise {
-        this.internal.currentTransitionTime = transitionTime;
-        return super.stepColorLogic(stepX, stepY, transitionTime);
+        return this.#controlXy(this.state.currentX + stepX, this.state.currentY + stepY, transitionTime);
+    }
+
+    #controlXy(targetX: number, targetY: number, transitionTime: number): MaybePromise {
+        const x = Math.min(Math.max(targetX, 0), MAX_CIE_XY_VALUE);
+        const y = Math.min(Math.max(targetY, 0), MAX_CIE_XY_VALUE);
+        if (transitionTime === 0) {
+            this.state.currentX = x;
+            this.state.currentY = y;
+        }
+        return this.endpoint.act(agent =>
+            agent.get(IoBrokerEvents).events.colorXyControlled.emit(x, y, transitionTime),
+        );
     }
 }
 

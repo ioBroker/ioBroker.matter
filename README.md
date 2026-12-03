@@ -213,6 +213,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Matter levels are converted the same way for lights, speakers and pumps. Fixed Matter level 1 becoming 0 % (which turned dimmers off) and pump levels reported at the wrong scale
 * (@Apollon77) Ensure power (or mute) and level of lights, speakers and pumps work together in both directions: level 0 turns the device off, switching on restores the last level, and a speaker volume of 0 mutes
 * (@Apollon77) Fixed bridged lights staying on when a level command with on/off dims them to the minimum level
+* (@Apollon77) Fixed a controller node failing completely when one of its endpoints reports no Descriptor data
 * (@Apollon77) Controller: a light that declares a colour or dimmable device type but lacks the cluster for it is mapped by the clusters it has, and a device whose mapping cannot be set up is exposed with its raw clusters instead of stopping the whole node
 * (@Apollon77) Fixed the controller and bridges not starting after a power failure or hard kill because of a storage lock left by the previous run; such a lock is removed at start and logged as a warning
 * (@Apollon77) Controller: the connection states of all nodes and their bridged devices are set to disconnected right at the start of a stop, so they no longer stay connected when the stop does not finish

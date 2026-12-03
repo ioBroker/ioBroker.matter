@@ -1093,8 +1093,8 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             __header__details: 'Device Details',
             name: this.#name,
             primaryDeviceType: this.deviceType,
-            deviceTypes: ((this.appEndpoint as any).stateOf(DescriptorClient)?.deviceTypeList ?? [])
-                .map(({ deviceType }: { deviceType: number }) => {
+            deviceTypes: (this.appEndpoint.maybeStateOf(DescriptorClient)?.deviceTypeList ?? [])
+                .map(({ deviceType }) => {
                     const name = Matter.deviceTypes(deviceType)?.name;
                     return name !== undefined ? `${name} (${toHex(deviceType)})` : toHex(deviceType);
                 })

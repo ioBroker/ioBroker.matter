@@ -1,6 +1,6 @@
 import { Bytes } from '@matter/main';
 import type { CommandModel } from '@matter/main/model';
-import { createHash } from 'crypto';
+import { createHash } from 'node:crypto';
 
 /**
  * Whether a command takes request fields. A command such as StepWithOnOff takes them from the command it is based

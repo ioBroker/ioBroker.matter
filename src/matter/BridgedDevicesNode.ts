@@ -3,7 +3,7 @@ import { basicInformationLabels, matterName } from './matterLabels';
 import { BridgedDeviceBasicInformationServer, NetworkCommissioningServer } from '@matter/main/behaviors';
 import { AggregatorEndpoint, BridgedNodeEndpoint } from '@matter/main/endpoints';
 import { NetworkCommissioning } from '@matter/main/clusters';
-import { inspect } from 'util';
+import { inspect } from 'node:util';
 import type { BridgeDeviceDescription } from '../ioBrokerTypes';
 import type { GenericDevice } from '../lib';
 import { md5, toUpperCaseHex } from '../lib/utils';

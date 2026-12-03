@@ -1,5 +1,14 @@
 import { Bytes } from '@matter/main';
+import type { CommandModel } from '@matter/main/model';
 import { createHash } from 'crypto';
+
+/**
+ * Whether a command takes request fields. A command such as StepWithOnOff takes them from the command it is based
+ * on (Step), so it has no children of its own; its members include the inherited fields.
+ */
+export function commandHasFields(command: CommandModel): boolean {
+    return command.members.length > 0;
+}
 
 export function isFiniteNumber(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value);

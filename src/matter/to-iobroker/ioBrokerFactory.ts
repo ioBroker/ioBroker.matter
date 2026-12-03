@@ -56,12 +56,19 @@ export function identifyDeviceTypes(endpoint: Endpoint): {
             appTypes.push({ deviceType: deviceTypeDetails, revision: deviceType.revision });
         }
     });
-    // The deviceTypeList order is not defined by the specification, and child endpoints are only
-    // traversed when BridgedNode is the primary type - so it wins over the other utility types.
-    const primaryUtilityType =
-        utilityTypes.find(({ deviceType }) => deviceType.id === Endpoints.BridgedNodeEndpointDefinition.deviceType) ??
-        utilityTypes[0];
-    const primaryDeviceType = appTypes.length > 0 ? appTypes[0] : primaryUtilityType;
+    // The deviceTypeList order is not defined by the specification, and child endpoints are not walked below a
+    // PowerSource or another utility type - so BridgedNode wins over the other utility types.
+    const bridgedNodeType = utilityTypes.find(
+        ({ deviceType }) => deviceType.id === Endpoints.BridgedNodeEndpointDefinition.deviceType,
+    );
+    const primaryUtilityType = bridgedNodeType ?? utilityTypes[0];
+    // A bridged device that aggregates further bridged devices (an aggregator below an aggregator) is handled as the
+    // bridged node it is, so it keeps its own ioBroker device and its name; its children are walked either way.
+    const primaryAppTypes =
+        bridgedNodeType === undefined
+            ? appTypes
+            : appTypes.filter(({ deviceType }) => deviceType.id !== Endpoints.AggregatorEndpointDefinition.deviceType);
+    const primaryDeviceType = primaryAppTypes.length > 0 ? primaryAppTypes[0] : primaryUtilityType;
 
     return { utilityTypes, appTypes, primaryDeviceType };
 }

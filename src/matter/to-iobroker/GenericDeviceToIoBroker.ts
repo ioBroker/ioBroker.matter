@@ -1014,7 +1014,8 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
      * connection state of its node. Never throws, so a teardown that calls it always continues.
      */
     async setDisconnected(): Promise<void> {
-        if (!this.#hasBridgedReachabilityAttribute) {
+        // Before init() completed, the connection state may still be the one of the whole node
+        if (!this.#hasBridgedReachabilityAttribute || !this.#initialized) {
             return;
         }
         try {

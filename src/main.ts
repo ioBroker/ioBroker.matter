@@ -603,6 +603,7 @@ export class MatterAdapter extends Adapter {
                 { cacheDir: this.cacheDir, customOtaDir: this.defaultCustomOtaPath },
                 this.log,
             );
+            await StorageLayout.removeLeftoverLocks([this.#instanceDataDir, this.cacheDir], this.log);
         }
 
         try {

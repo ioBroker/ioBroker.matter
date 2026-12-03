@@ -65,8 +65,8 @@ export class OnOffLevelMapping {
     #power?: boolean;
     #level?: number;
     /**
-     * A level above 0 was written to ioBroker after its last level report, so the device may still be above `#level`.
-     * The level 0 write of an Off does not count: the device ends below every level then.
+     * A level write changed `#level` after the last ioBroker level report, so the device level may still differ from
+     * it. The level 0 write of an Off clears it: the device ends below every level then.
      */
     #levelUnconfirmed = false;
     /** Percent at or below which the device turns off, while a level command that turns it off is pending. */
@@ -141,12 +141,12 @@ export class OnOffLevelMapping {
             if (on && this.#level === 0) {
                 const percent = this.#onPercent(this.#matter.currentLevel());
                 if (percent > 0) {
-                    this.#level = percent;
-                    this.#levelUnconfirmed = true;
+                    this.#writeLevel(percent);
                     writes.push(this.#writeIoBroker(() => level.set(percent)));
                 }
             } else if (!on && power?.set === undefined) {
                 this.#level = 0;
+                this.#levelUnconfirmed = false;
                 writes.push(this.#writeIoBroker(() => level.set(0)));
             }
         }
@@ -182,8 +182,7 @@ export class OnOffLevelMapping {
         }
         const onOff = this.onOff;
         this.#offAtPercent = offAtMinLevel ? percent : undefined;
-        this.#level = percent;
-        this.#levelUnconfirmed = true;
+        this.#writeLevel(percent);
         const write = this.#writeIoBroker(async () => {
             await beforeLevelWrite?.();
             await levelState.set(percent);
@@ -192,6 +191,14 @@ export class OnOffLevelMapping {
             await this.#writeOnOff();
         }
         await write;
+    }
+
+    /** Sets `#level` for a level write; a write of the level already known needs no confirmation. */
+    #writeLevel(percent: number): void {
+        if (percent !== this.#level) {
+            this.#level = percent;
+            this.#levelUnconfirmed = true;
+        }
     }
 
     /** Whether ioBroker reported a level at or below `percent` and no level write waits for its confirmation. */

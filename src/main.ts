@@ -1309,7 +1309,7 @@ export class MatterAdapter extends Adapter {
                         await matterBridge.start();
                     }
                 } else {
-                    this.log.error(`Cannot create bridge for ${bridge._id}`);
+                    this.log.error(`Cannot create bridge "${deviceName}" (${bridge._id})`);
                     const error = 'Cannot create bridge because of an error. Please check the logs.';
                     this.#bridges.set(bridge._id, {
                         error,
@@ -1326,7 +1326,7 @@ export class MatterAdapter extends Adapter {
                     existingBridge.port,
                 );
                 if (config) {
-                    this.log.info(`Apply configuration update for bridge "${bridge._id}".`);
+                    this.log.info(`Apply configuration update for bridge "${deviceName}" (${bridge._id}).`);
                     await existingBridge.applyConfiguration(config);
                 } else {
                     this.log.info(

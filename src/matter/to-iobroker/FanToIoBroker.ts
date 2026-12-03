@@ -13,7 +13,7 @@ import {
     FanSwing,
     FanSwingNumbers,
 } from '../../lib/devices/Fan';
-import { mapFanModeToSpeed, mapSpeedToFanMode } from '../FanControlUtils';
+import { mapFanModeToSpeed, mapSpeedToFanMode, rockSettingForSwing, swingOfRock } from '../FanControlUtils';
 import { GenericElectricityDataDeviceToIoBroker } from './GenericElectricityDataDeviceToIoBroker';
 import type { MatterAdapter } from '../../main';
 
@@ -161,22 +161,11 @@ export class FanToIoBroker extends GenericElectricityDataDeviceToIoBroker {
                 [FanSwingNumbers.VERTICAL]: FanSwing.Vertical,
                 [FanSwingNumbers.STATIONARY]: FanSwing.Stationary,
             },
-            convertValue: (value: MatterFanControl.Rock) => {
-                if (value?.rockLeftRight) {
-                    return FanSwing.Horizontal;
-                }
-                if (value?.rockUpDown || value?.rockRound) {
-                    return FanSwing.Vertical;
-                }
-                return FanSwing.Stationary;
-            },
+            convertValue: (value: MatterFanControl.Rock) => swingOfRock(value),
             changeHandler: async (value: FanSwing) => {
+                const rockSupport = this.appEndpoint.maybeStateOf(FanControlClient)?.rockSupport;
                 await this.appEndpoint.setStateOf(FanControlClient, {
-                    rockSetting: {
-                        rockLeftRight: value === FanSwing.Horizontal,
-                        rockUpDown: value === FanSwing.Vertical,
-                        rockRound: false,
-                    },
+                    rockSetting: rockSettingForSwing(value, rockSupport),
                 });
             },
         });

@@ -1,5 +1,5 @@
 import { FanControl as MatterFanControl } from '@matter/main/clusters';
-import { AirConditionerSpeed } from '../lib/devices/AirCondition';
+import { AirConditionerSpeed, AirConditionerSwing } from '../lib/devices/AirCondition';
 
 /**
  * The fixed SPEED to FanMode mapping of paired (controller) devices. Matter's `FanMode` has no Quiet or Turbo step,
@@ -173,6 +173,32 @@ export function percentSettingForFanMode(
 export type RockValues = { rockLeftRight: boolean; rockUpDown: boolean; rockRound: boolean };
 
 const ROCK_BITS = ['rockLeftRight', 'rockUpDown', 'rockRound'] as const;
+
+/** The ioBroker SWING of a RockSetting (also for fans). RockRound has no ioBroker value and reads as vertical. */
+export function swingOfRock(rock: Partial<RockValues> | null | undefined): AirConditionerSwing {
+    if (rock?.rockLeftRight) {
+        return AirConditionerSwing.Horizontal;
+    }
+    return rock?.rockUpDown || rock?.rockRound ? AirConditionerSwing.Vertical : AirConditionerSwing.Stationary;
+}
+
+/**
+ * The RockSetting a controller writes for an ioBroker SWING (also for fans). Matter has no Auto rocking, so Auto and
+ * Stationary clear every direction. A direction that `support` lacks would be refused with CONSTRAINT_ERROR (Fan
+ * Control 4.4.6.9), so the write falls back to the first direction the device supports, e.g. RockRound on a device
+ * that rocks only round. Without a known `support`, the requested direction is written.
+ */
+export function rockSettingForSwing(
+    swing: AirConditionerSwing,
+    support: Partial<RockValues> | null | undefined,
+): RockValues {
+    let bit: (typeof ROCK_BITS)[number] | undefined;
+    if (swing === AirConditionerSwing.Horizontal || swing === AirConditionerSwing.Vertical) {
+        const requested = swing === AirConditionerSwing.Horizontal ? 'rockLeftRight' : 'rockUpDown';
+        bit = !support || support[requested] ? requested : (ROCK_BITS.find(rock => support[rock]) ?? requested);
+    }
+    return { rockLeftRight: bit === 'rockLeftRight', rockUpDown: bit === 'rockUpDown', rockRound: bit === 'rockRound' };
+}
 
 /**
  * The RockSetting a client write of `setting` stores (spec 4.4.6.9), for a device that rocks in one direction at a

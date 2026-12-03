@@ -255,6 +255,19 @@
         "write": false
       },
       "native": {}
+    },
+    {
+      "_id": "info.license",
+      "type": "state",
+      "common": {
+        "name": "Last verified ioBroker.pro subscription",
+        "role": "text",
+        "type": "string",
+        "read": true,
+        "write": false,
+        "expert": true
+      },
+      "native": {}
     }
   ]
 }

@@ -542,6 +542,22 @@ describe('OnOffLevelMapping (bridge: ioBroker states to Matter OnOff and Current
             expect(endpoint.onOff).to.equal(false);
         });
 
+        it('turns the device off once ioBroker reports a level that reads as the minimum in Matter', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            await mapping.ioBrokerLevelChanged(1.18);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'power false']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('turns the device off at once when ioBroker reported a level that reads as the minimum in Matter', async () => {
+            const { mapping, ioBroker } = mappingFor({ power: true, level: 1.18 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['power false']);
+        });
+
         it('device without power: the minimum report of such a level command sets level 0', async () => {
             const { mapping, ioBroker, endpoint } = mappingFor({ level: 50 });
             await mapping.initialize();

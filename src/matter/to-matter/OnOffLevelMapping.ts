@@ -53,10 +53,10 @@ export interface MatterOnOffLevelState {
  *
  * A "with on/off" level command to MinLevel turns the device off (Level Control 1.6.7.6). The ioBroker device runs
  * the transition, so the command stays pending until ioBroker reports a level at or below the commanded one. A
- * device that ioBroker already reported at that level, with no level write waiting for its confirmation, or a device
- * without a level state turns off at once without a level write. The next level command that reaches this mapping, a
- * Matter OnOff change or a change of the ioBroker power value drops the pending command. A Stop and a level command
- * to the current CurrentLevel do not reach this mapping, so they do not drop it.
+ * device whose last known level is already at or below it, with no level write waiting for its confirmation, or a
+ * device without a level state turns off at once without a level write. The next level command that reaches this
+ * mapping, a Matter OnOff change or a change of the ioBroker power value drops the pending command. A Stop and a
+ * level command to the current CurrentLevel do not reach this mapping, so they do not drop it.
  */
 export class OnOffLevelMapping {
     readonly #ioBroker: IoBrokerOnOffLevelStates;
@@ -114,7 +114,11 @@ export class OnOffLevelMapping {
         this.#level = level;
         this.#levelUnconfirmed = false;
         await this.#updateCurrentLevel();
-        if (this.#offAtPercent !== undefined && level !== undefined && level <= this.#offAtPercent) {
+        if (
+            this.#offAtPercent !== undefined &&
+            level !== undefined &&
+            this.#matterPercent(level) <= this.#offAtPercent
+        ) {
             await this.matterOnOffChanged(false);
         }
         await this.#writeOnOff();
@@ -160,8 +164,8 @@ export class OnOffLevelMapping {
      * @param level the CurrentLevel the command moves to
      * @param beforeLevelWrite runs right before the ioBroker level write, e.g. to write the transition time first
      * @param offAtMinLevel the command turns the device off once the ioBroker level reaches `level`; at once, without a
-     *   level write, when ioBroker already reported that level and no level write waits for its confirmation, or the
-     *   device has no level state
+     *   level write, when the last known level is at or below `level` and no level write waits for its confirmation,
+     *   or the device has no level state
      */
     async matterLevelControlled(
         level: number,
@@ -201,9 +205,14 @@ export class OnOffLevelMapping {
         }
     }
 
-    /** Whether ioBroker reported a level at or below `percent` and no level write waits for its confirmation. */
+    /** Whether the last known level is at or below `percent` and no level write waits for its confirmation. */
     #reachedPercent(percent: number): boolean {
-        return !this.#levelUnconfirmed && this.#level !== undefined && this.#level <= percent;
+        return !this.#levelUnconfirmed && this.#level !== undefined && this.#matterPercent(this.#level) <= percent;
+    }
+
+    /** The percent an ioBroker level reads as in CurrentLevel, e.g. 1.18 % (3 of a 0..254 state) as 1 %. */
+    #matterPercent(percent: number): number {
+        return this.#scale.toPercent(this.#scale.fromPercent(percent));
     }
 
     /** Turns the device off as a Matter Off does and writes the resulting OnOff. */

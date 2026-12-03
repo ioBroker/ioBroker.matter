@@ -41,8 +41,22 @@ export class TestDeviceNotAllowedError extends CommissioningFailure {
 
 /** Discovery ended without a device that matched the pairing code. */
 export class DeviceNotFoundError extends CommissioningFailure {
+    constructor(cause: unknown, message = 'The device was not found in the network') {
+        super(message, cause);
+    }
+}
+
+/**
+ * Discovery ended without a device for a QR code that offers only BLE, while this host has BLE disabled. The IP
+ * network is searched anyway, as a commissioner discovers over DNS-SD irrespective of the Discovery Capabilities
+ * Bitmask (Matter Core specification 5.4), and an app may already have put the device there over BLE.
+ */
+export class BleOnlyDeviceNotFoundError extends DeviceNotFoundError {
     constructor(cause: unknown) {
-        super('The device was not found in the network', cause);
+        super(
+            cause,
+            'The device was not found in the network. Its QR code offers only BLE and BLE is disabled on this host, so the device is probably not on the IP network yet. Enable BLE, or add the device to a phone ecosystem first (e.g. Apple Home or Google Home) and pair it here with a new pairing code from there',
+        );
     }
 }
 
@@ -87,10 +101,32 @@ function kindOf(error: unknown): FailureKind | undefined {
 }
 
 /**
+ * Whether a QR code offers only BLE for discovery while this host has BLE disabled, so a device that is not found
+ * on the IP network gets {@link BleOnlyDeviceNotFoundError}.
+ *
+ * @param capabilities the Discovery Capabilities Bitmask of the QR code
+ * @param capabilities.onIpNetwork the device is already on the IP network
+ * @param capabilities.ble the device can be discovered over BLE
+ * @param hostBle whether BLE is enabled on this host
+ */
+export function isBleOnlyCodeWithoutBle(
+    capabilities: { onIpNetwork?: boolean; ble?: boolean },
+    hostBle: boolean,
+): boolean {
+    return !capabilities.onIpNetwork && !!capabilities.ble && !hostBle;
+}
+
+/**
  * Maps a commissioning failure to the reason the user can act on, or `undefined` when the failure has no
  * dedicated reason and the original error should be reported as it is.
+ *
+ * @param error the failure of the commissioning attempt
+ * @param bleOnlyCodeWithoutBle the pairing code offers only BLE and this host has BLE disabled
  */
-export function classifyCommissioningFailure(error: unknown): CommissioningFailure | undefined {
+export function classifyCommissioningFailure(
+    error: unknown,
+    bleOnlyCodeWithoutBle = false,
+): CommissioningFailure | undefined {
     switch (kindOf(error)) {
         case 'attestation':
             return new AttestationRejectedError(error);
@@ -101,7 +137,7 @@ export function classifyCommissioningFailure(error: unknown): CommissioningFailu
         case 'alreadyCommissioned':
             return new DeviceAlreadyCommissionedError(error);
         case 'notFound':
-            return new DeviceNotFoundError(error);
+            return bleOnlyCodeWithoutBle ? new BleOnlyDeviceNotFoundError(error) : new DeviceNotFoundError(error);
         default:
             return undefined;
     }

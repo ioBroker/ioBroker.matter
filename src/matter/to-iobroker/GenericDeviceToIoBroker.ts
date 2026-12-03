@@ -1044,12 +1044,13 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
         const percentRemaining = powerSource.batPercentRemaining;
 
         if (typeof voltage === 'number') {
-            states.batteryVoltage = `${(voltage / 1_000).toFixed(2)} V${typeof percentRemaining === 'number' ? ` (${Math.round(percentRemaining / 2)}%)` : ''}`;
-        } else if (typeof percentRemaining === 'number') {
-            states.batteryVoltage = `${Math.round(percentRemaining / 2)}%`;
+            states.batteryVoltage = `${(voltage / 1_000).toFixed(2)} V`;
+        }
+        if (typeof percentRemaining === 'number') {
+            states.batteryLevel = `${Math.round(percentRemaining / 2)}%`;
         }
 
-        if (!states.includedBattery && !states.batteryVoltage) {
+        if (!states.includedBattery && !states.batteryVoltage && !states.batteryLevel) {
             delete states.__header__powersourcedetails;
         } else if (Array.isArray(powerSource.endpointList)) {
             states.__header__powersourcedetails = 'Power Source Details';

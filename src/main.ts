@@ -28,7 +28,7 @@ import { IoBrokerObjectStorage } from './matter/IoBrokerObjectStorage';
 import { StorageLayout } from './matter/storageLayout';
 import { type StructuredJsonFormData, convertDataToJsonConfig } from './lib/JsonConfigUtils';
 import { determineIoBrokerDevice } from './lib/deviceDetection';
-import { type StoredSubscription, loginHash, subscriptionValidAt, verifyLicenseOnline } from './lib/license';
+import { subscriptionValidAt, verifyLicenseOnline } from './lib/license';
 import { matterSoftwareVersion } from './lib/utils';
 import { matterName } from './matter/matterLabels';
 
@@ -928,7 +928,7 @@ export class MatterAdapter extends Adapter {
 
         if (verdict.status === 'valid') {
             if (configured && verdict.token) {
-                await this.#storeSubscription({ login: loginHash(login), token: verdict.token });
+                await this.#storeSubscription(verdict.token);
             }
             this.#licenseRecheckDelay = 0;
             this.#license[key] = true;
@@ -960,21 +960,9 @@ export class MatterAdapter extends Adapter {
         return false;
     }
 
-    async #storeSubscription(subscription: StoredSubscription | null): Promise<void> {
+    async #storeSubscription(token: string | null): Promise<void> {
         try {
-            await this.setObjectNotExistsAsync('info.license', {
-                type: 'state',
-                common: {
-                    name: 'Last verified ioBroker.pro subscription',
-                    type: 'string',
-                    role: 'json',
-                    read: true,
-                    write: false,
-                    expert: true,
-                },
-                native: {},
-            });
-            await this.setStateAsync('info.license', subscription ? JSON.stringify(subscription) : null, true);
+            await this.setStateAsync('info.license', token, true);
         } catch (error) {
             this.log.warn(`Cannot store the verified ioBroker.pro subscription: ${error}`);
         }
@@ -987,8 +975,7 @@ export class MatterAdapter extends Adapter {
             if (typeof state?.val !== 'string' || !state.val) {
                 return false;
             }
-            const stored = JSON.parse(state.val) as StoredSubscription;
-            return stored.login === loginHash(login) && subscriptionValidAt(stored.token, cert, new Date());
+            return subscriptionValidAt(state.val, cert, new Date(), login);
         } catch (error) {
             this.log.warn(`Cannot verify the stored ioBroker.pro subscription: ${error}`);
             return false;
@@ -1014,6 +1001,9 @@ export class MatterAdapter extends Adapter {
     async #recheckLicense(): Promise<void> {
         // A check that cannot reach iobroker.pro again schedules the next attempt itself
         if (this.#closing || !(await this.checkLicense())) {
+            return;
+        }
+        if (this.#closing) {
             return;
         }
         this.log.info('ioBroker.pro subscription verified, adding the bridges and devices left out at start');

@@ -8,8 +8,8 @@ const cert = publicKey.export({ type: 'spki', format: 'pem' }).toString();
 const otherKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
 const now = new Date('2026-10-27T10:00:00Z');
 
-function token(name: string, validTill: string, key = privateKey): string {
-    return jwt.sign({ name, valid_till: validTill }, key, { algorithm: 'RS256' });
+function token(name: string, validTill: string, key = privateKey, email?: string): string {
+    return jwt.sign({ name, valid_till: validTill, email }, key, { algorithm: 'RS256' });
 }
 
 /** Answers each user API path with a body, or throws the given error the way axios does */
@@ -46,6 +46,13 @@ describe('license', () => {
         it('refuses a subscription signed with another key', () => {
             throws(() => subscriptionValidAt(token('remote.year', '2027-01-01', otherKey), cert, now));
         });
+
+        it('accepts a subscription for a login only when it belongs to that login', () => {
+            const owned = token('remote.year', '2027-01-01', privateKey, 'User@Example.com');
+            ok(subscriptionValidAt(owned, cert, now, 'user@example.com'));
+            ok(!subscriptionValidAt(owned, cert, now, 'other@example.com'));
+            ok(!subscriptionValidAt(token('remote.year', '2027-01-01'), cert, now, 'user@example.com'));
+        });
     });
 
     describe('verifyLicenseOnline', () => {
@@ -70,6 +77,18 @@ describe('license', () => {
                 () => {},
             );
             strictEqual(verdict.status, 'unknown');
+        });
+
+        it('reports an answer that is not from the user API as unknown, not as no license', async () => {
+            for (const responses of [
+                { '/api/v1/subscriptions': '<html>Login</html>' },
+                { '/api/v1/subscriptions': {} },
+                { '/api/v1/subscriptions': [], '/api/v1/user': '<html>Login</html>' },
+                { '/api/v1/subscriptions': [], '/api/v1/user': undefined },
+            ]) {
+                const verdict = await verifyLicenseOnline(api(responses), cert, now, () => {});
+                strictEqual(verdict.status, 'unknown', JSON.stringify(responses));
+            }
         });
 
         it('reports wrong credentials as invalid', async () => {

@@ -1,5 +1,5 @@
 import { Bytes } from '@matter/main';
-import { createHash } from 'crypto';
+import { createHash } from 'node:crypto';
 
 export function isFiniteNumber(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value);

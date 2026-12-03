@@ -5,7 +5,7 @@ import type { BridgeDeviceDescription } from '../../ioBrokerTypes';
 import type { CustomStateCommon, CustomStatesRecord } from '../../matter/to-iobroker/custom-states';
 import { DeviceStateObject, PropertyType, ValueType } from './DeviceStateObject';
 import { TeardownRegistry } from '../TeardownRegistry';
-import { EventEmitter } from 'events';
+import { EventEmitter } from 'node:events';
 
 export interface DeviceOptions extends BridgeDeviceDescription {
     additionalStateData?: { [key: string]: Partial<DetectorState> };

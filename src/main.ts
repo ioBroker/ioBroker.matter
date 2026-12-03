@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Environment, LogLevel, LogFormat, Logger, StorageService, Semaphore, type WorkSlot } from '@matter/main';
 import { FileStorageDriver } from '@matter/nodejs';
-import { inspect } from 'util';
+import { inspect } from 'node:util';
 
 import { type AdapterOptions, Adapter, getAbsoluteInstanceDataDir, I18n } from '@iobroker/adapter-core';
 import type { JsonFormSchema, BackEndCommandJsonFormOptions } from '@iobroker/dm-utils';

@@ -36,7 +36,7 @@ export function identifyDeviceTypes(endpoint: Endpoint): {
     appTypes: { deviceType: DeviceTypeModel; revision: number }[];
     primaryDeviceType?: { deviceType: DeviceTypeModel; revision: number };
 } {
-    const deviceTypeList = endpoint.stateOf(DescriptorClient)?.deviceTypeList ?? [];
+    const deviceTypeList = endpoint.maybeStateOf(DescriptorClient)?.deviceTypeList ?? [];
     const matterDeviceTypes = deviceTypeList.map(({ deviceType, revision }) => ({
         code: deviceType,
         revision,

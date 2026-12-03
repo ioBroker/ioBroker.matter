@@ -2166,6 +2166,20 @@ class Controller implements GeneralNode {
                     this.#unwatchAllPeers();
                 },
             },
+            // First, so they are written even when the slower steps below do not finish before the process ends.
+            // A report or build already running can still set them again; destroying the nodes writes them last.
+            {
+                what: 'connection states',
+                run: () =>
+                    runShutdownSteps(
+                        [...this.#nodes.values()].map(node => ({
+                            what: `connection state of node ${node.logLabel}`,
+                            run: () => node.setDisconnected(),
+                        })),
+                        (what, error) =>
+                            this.#adapter.log.warn(`Error writing ${what}: ${inspect(error, { depth: 10 })}`),
+                    ),
+            },
             {
                 what: 'discovery',
                 run: async () => {

@@ -612,7 +612,8 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
                 this.#adapter.log.error(`Error updating property ${property} with value ${value}: ${e}`);
             }
 
-            if (property === PropertyType.Unreachable && this.#hasBridgedReachabilityAttribute) {
+            // A report still running when destroy() writes the connection state must not undo that write
+            if (property === PropertyType.Unreachable && this.#hasBridgedReachabilityAttribute && !this.#destroyed) {
                 await this.#adapter.setState(this.#connectionStateId, { val: !value, ack: true });
             }
         }
@@ -988,6 +989,9 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
     }
 
     /**
+     * Ends this device. Unless keepConnectionState is set, its connection state is written after its observers are
+     * closed, so a report that arrives later does not undo it.
+     *
      * @param options optional settings
      * @param options.keepConnectionState do not write the connection state false, for a device a rebuild of the
      *   same node replaces
@@ -999,16 +1003,26 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             this.#pollTimeout = undefined;
         }
         this.#observers.close();
-        // Before init() completed, the connection state may still be the one of the whole node
-        if (this.#hasBridgedReachabilityAttribute && this.#initialized && !options?.keepConnectionState) {
-            // Unsubscribing must happen even when the connection state can no longer be written
-            try {
-                await this.#adapter.setState(this.#connectionStateId, { val: false, ack: true });
-            } catch (error) {
-                this.#adapter.log.warn(`Error setting connection state ${this.#connectionStateId}: ${error}`);
-            }
+        if (!options?.keepConnectionState) {
+            await this.setDisconnected();
         }
         return this.ioBrokerDevice.destroy();
+    }
+
+    /**
+     * Writes the device's own connection state false, as a disconnect does; a device without one shows the
+     * connection state of its node. Never throws, so a teardown that calls it always continues.
+     */
+    async setDisconnected(): Promise<void> {
+        // Before init() completed, the connection state may still be the one of the whole node
+        if (!this.#hasBridgedReachabilityAttribute || !this.#initialized) {
+            return;
+        }
+        try {
+            await this.#adapter.setState(this.#connectionStateId, { val: false, ack: true });
+        } catch (error) {
+            this.#adapter.log.warn(`Error setting connection state ${this.#connectionStateId}: ${error}`);
+        }
     }
 
     hasIdentify(): boolean {

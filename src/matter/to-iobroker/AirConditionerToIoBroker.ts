@@ -22,7 +22,7 @@ import {
 import { GenericElectricityDataDeviceToIoBroker } from './GenericElectricityDataDeviceToIoBroker';
 import type { MatterAdapter } from '../../main';
 import { MatterConverters } from '../ConversionUtils';
-import { mapFanModeToSpeed, mapSpeedToFanMode } from '../FanControlUtils';
+import { mapFanModeToSpeed, mapSpeedToFanMode, rockSettingForSwing, swingOfRock } from '../FanControlUtils';
 
 export class AirConditionerToIoBroker extends GenericElectricityDataDeviceToIoBroker {
     readonly #ioBrokerDevice: AirCondition;
@@ -262,21 +262,10 @@ export class AirConditionerToIoBroker extends GenericElectricityDataDeviceToIoBr
                 [AirConditionerSwingNumbers.VERTICAL]: AirConditionerSwing.Vertical,
                 [AirConditionerSwingNumbers.STATIONARY]: AirConditionerSwing.Stationary,
             },
-            convertValue: (value: MatterFanControl.Rock) => {
-                if (value?.rockLeftRight) {
-                    return AirConditionerSwing.Horizontal;
-                }
-                if (value?.rockUpDown || value?.rockRound) {
-                    return AirConditionerSwing.Vertical;
-                }
-                return AirConditionerSwing.Stationary;
-            },
+            convertValue: (value: MatterFanControl.Rock) => swingOfRock(value),
             changeHandler: async value => {
-                const rockSetting = {
-                    rockLeftRight: value === AirConditionerSwing.Horizontal,
-                    rockUpDown: value === AirConditionerSwing.Vertical,
-                    rockRound: false,
-                };
+                const rockSupport = this.appEndpoint.maybeStateOf(FanControlClient)?.rockSupport;
+                const rockSetting = rockSettingForSwing(value, rockSupport);
                 await this.appEndpoint.setStateOf(FanControlClient, { rockSetting });
             },
         });

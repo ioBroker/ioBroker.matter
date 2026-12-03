@@ -197,7 +197,6 @@
     "Synchronize time with paired devices": "与已配对设备同步时间",
     "The label set here is used as Label when ioBroker connects to a device as controller and might be shown by other Controllers in their overviews about other connected ecosystems.": "当 ioBroker 作为控制器连接到设备时，此处设置的标签将用作标签，并且其他控制器可能会在其有关其他连接的生态系统的概述中显示该标签。",
     "This cannot be undone!": "这不能被撤消！",
-    "This device can only be paired using BLE but BLE is disabled. Please use the ioBroker Visu App to pair this device or enable the Host BLE.": "此设备只能使用 BLE 配对，但 BLE 已禁用。请使用 ioBroker Visu 应用程序配对此设备或启用主机 BLE。",
     "This device is already paired to this Controller! You can not pair it again.": "此设备已与该控制器配对！您无法再次配对。",
     "This device/bridge is linked to some ecosystem. If it is deleted here, you must manually remove it from your ecosystem!": "此设备/桥接器已链接到某个生态系统。如果在此处删除，则必须手动将其从生态系统中移除！",
     "This entry is being modified actually": "此条目实际上正在被修改",
@@ -365,6 +364,7 @@
     "The device attestation was rejected": "设备认证被拒绝",
     "The device uses a test certificate. Enable \"Allow test devices and custom/unofficial OTA updates\" in the adapter settings to pair it": "该设备使用测试证书。请在适配器设置中启用“允许测试设备和自定义/非官方 OTA 更新”以进行配对",
     "The device was not found in the network": "在网络中未找到该设备",
+    "The device was not found in the network. Its QR code offers only BLE and BLE is disabled on this host, so the device is probably not on the IP network yet. Enable BLE, or add the device to a phone ecosystem first (e.g. Apple Home or Google Home) and pair it here with a new pairing code from there": "在网络中未找到该设备。其二维码仅支持 BLE，而此主机上的 BLE 已禁用，因此该设备可能尚未连接到 IP 网络。请启用 BLE，或先将设备添加到手机生态系统（例如 Apple Home 或 Google Home），然后使用从那里获得的新配对码在此处配对",
     "The device is already paired with this controller": "该设备已与此控制器配对",
     "The node was removed, but the device could not be told to leave. It may still be paired with this controller and needs a factory reset before it can be paired again.": "节点已移除，但无法通知设备离开。设备可能仍与此控制器配对，需要恢复出厂设置后才能再次配对。"
 }

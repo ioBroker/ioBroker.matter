@@ -47,6 +47,24 @@ describe('identifyDeviceTypes', () => {
         strictEqual(primaryDeviceType?.deviceType.id, AGGREGATOR);
     });
 
+    it('handles an endpoint that is both a bridged node and an aggregator as the bridged node', () => {
+        // A nested aggregator, e.g. a DALI gateway on endpoint 14 of a Zigbee bridge with lights on its own parts
+        for (const order of [
+            [AGGREGATOR, BRIDGED_NODE],
+            [BRIDGED_NODE, AGGREGATOR],
+        ]) {
+            const { primaryDeviceType } = identifyDeviceTypes(endpointWithDeviceTypes(...order));
+            strictEqual(primaryDeviceType?.deviceType.id, BRIDGED_NODE, order.join(', '));
+        }
+    });
+
+    it('keeps an application device type primary on a bridged node that also aggregates', () => {
+        const { primaryDeviceType } = identifyDeviceTypes(
+            endpointWithDeviceTypes(AGGREGATOR, BRIDGED_NODE, OCCUPANCY_SENSOR),
+        );
+        strictEqual(primaryDeviceType?.deviceType.id, OCCUPANCY_SENSOR);
+    });
+
     it('falls back to the first utility type when no composition type is declared', () => {
         const { primaryDeviceType } = identifyDeviceTypes(endpointWithDeviceTypes(POWER_SOURCE));
         strictEqual(primaryDeviceType?.deviceType.id, POWER_SOURCE);

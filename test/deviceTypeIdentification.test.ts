@@ -16,8 +16,23 @@ const ELECTRICAL_UTILITY_METER = 0x0511;
 
 function endpointWithDeviceTypes(...deviceTypes: number[]): Endpoint {
     const state = { deviceTypeList: deviceTypes.map(deviceType => ({ deviceType, revision: 1 })) };
-    return { stateOf: () => state } as unknown as Endpoint;
+    return { maybeStateOf: () => state } as unknown as Endpoint;
 }
+
+describe('identifyDeviceTypes without Descriptor data', () => {
+    it('finds no device types instead of throwing', () => {
+        const endpoint = {
+            maybeStateOf: () => undefined,
+            stateOf: () => {
+                throw new Error('Behavior "descriptor" is not present on this endpoint');
+            },
+        } as unknown as Endpoint;
+        const { appTypes, utilityTypes, primaryDeviceType } = identifyDeviceTypes(endpoint);
+        strictEqual(appTypes.length, 0);
+        strictEqual(utilityTypes.length, 0);
+        strictEqual(primaryDeviceType, undefined);
+    });
+});
 
 describe('identifyDeviceTypes', () => {
     it('splits application and utility device types', () => {

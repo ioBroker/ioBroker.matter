@@ -5,7 +5,6 @@ export class EventedTransitions<B extends Behavior> extends Transitions<B> {
     colorTemperatureMireds$Changed = new Observable<[colorTemperatureMireds: number]>();
     currentHue$Changed = new Observable<[hue: number]>();
     currentSaturation$Changed = new Observable<[saturation: number]>();
-    currentXy$Changed = new Observable<[x: number | null, y: number | null]>();
 
     protected override applyUpdates(
         behavior: B,
@@ -13,7 +12,6 @@ export class EventedTransitions<B extends Behavior> extends Transitions<B> {
     ): MaybePromise<Partial<Transitions.StateOf<B>>> {
         const state = behavior.state as Record<string, number | null>;
 
-        let xyHandled = false;
         for (const name in changes) {
             const value = changes[name as Transitions.PropertyOf<B>];
             if (value !== undefined && (value === null || typeof value === 'number')) {
@@ -30,21 +28,6 @@ export class EventedTransitions<B extends Behavior> extends Transitions<B> {
                             continue;
                         case 'currentSaturation':
                             this.currentSaturation$Changed.emit(value);
-                            continue;
-                        case 'currentX':
-                        case 'currentY':
-                            if (!xyHandled) {
-                                xyHandled = true;
-                                const currentX =
-                                    ('currentX' in changes && typeof changes.currentX === 'number'
-                                        ? changes.currentX
-                                        : undefined) ?? state.currentX;
-                                const currentY =
-                                    ('currentY' in changes && typeof changes.currentY === 'number'
-                                        ? changes.currentY
-                                        : undefined) ?? state.currentY;
-                                this.currentXy$Changed.emit(currentX, currentY);
-                            }
                             continue;
                     }
                 }

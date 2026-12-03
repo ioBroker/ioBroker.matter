@@ -14,6 +14,8 @@ import {
     classifyCommissioningFailure,
     TestDeviceNotAllowedError,
     DeviceAlreadyCommissionedError,
+    BleOnlyDeviceNotFoundError,
+    isBleOnlyCodeWithoutBle,
     DeviceNotFoundError,
     isUnreachedAddress,
     WrongPairingCodeError,
@@ -75,6 +77,19 @@ describe('classifyCommissioningFailure', () => {
         );
     });
 
+    it('explains a device not found for a BLE-only QR code on a host without BLE', () => {
+        const notFound = classifyCommissioningFailure(new DeviceNotDiscoveredError('none'), true);
+        expect(notFound).to.be.instanceOf(BleOnlyDeviceNotFoundError);
+        expect(notFound).to.be.instanceOf(DeviceNotFoundError);
+        expect(notFound?.message).to.contain('offers only BLE');
+        expect(classifyCommissioningFailure(new DeviceNotDiscoveredError('none'))).to.not.be.instanceOf(
+            BleOnlyDeviceNotFoundError,
+        );
+        expect(classifyCommissioningFailure(new PasscodeMismatchError('mismatch'), true)).to.be.instanceOf(
+            WrongPairingCodeError,
+        );
+    });
+
     it('does not claim a missing device when discovery had no transport to look with', () => {
         expect(classifyCommissioningFailure(new NoDiscoveryTransportError('no scanner'))).to.equal(undefined);
     });
@@ -105,6 +120,15 @@ describe('CommissioningFailure subclasses', () => {
         expect(new AttestationRejectedError(cause).name).to.equal('AttestationRejectedError');
         expect(new DeviceNotFoundError(cause).name).to.equal('DeviceNotFoundError');
         expect(new DeviceAlreadyCommissionedError(cause).name).to.equal('DeviceAlreadyCommissionedError');
+    });
+});
+
+describe('isBleOnlyCodeWithoutBle', () => {
+    it('is true only for a QR code with BLE and without IP on a host without BLE', () => {
+        expect(isBleOnlyCodeWithoutBle({ ble: true, onIpNetwork: false }, false)).to.equal(true);
+        expect(isBleOnlyCodeWithoutBle({ ble: true, onIpNetwork: false }, true)).to.equal(false);
+        expect(isBleOnlyCodeWithoutBle({ ble: true, onIpNetwork: true }, false)).to.equal(false);
+        expect(isBleOnlyCodeWithoutBle({ ble: false, onIpNetwork: false }, false)).to.equal(false);
     });
 });
 

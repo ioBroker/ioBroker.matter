@@ -196,7 +196,6 @@
     "Synchronize time with paired devices": "Synchroniser l'heure avec les appareils appairés",
     "The label set here is used as Label when ioBroker connects to a device as controller and might be shown by other Controllers in their overviews about other connected ecosystems.": "L'étiquette définie ici est utilisée comme étiquette lorsque ioBroker se connecte à un appareil en tant que contrôleur et peut être affichée par d'autres contrôleurs dans leurs aperçus sur d'autres écosystèmes connectés.",
     "This cannot be undone!": "Ça ne peut pas être annulé!",
-    "This device can only be paired using BLE but BLE is disabled. Please use the ioBroker Visu App to pair this device or enable the Host BLE.": "Cet appareil ne peut être couplé qu'à l'aide du BLE, mais le BLE est désactivé. Veuillez utiliser l'application ioBroker Visu pour coupler cet appareil ou activer le BLE hôte.",
     "This device is already paired to this Controller! You can not pair it again.": "Cet appareil est déjà couplé à ce contrôleur ! Vous ne pouvez pas le coupler à nouveau.",
     "This device/bridge is linked to some ecosystem. If it is deleted here, you must manually remove it from your ecosystem!": "Cet appareil/pont est lié à un écosystème. S'il est supprimé ici, vous devez le supprimer manuellement de votre écosystème !",
     "This entry is being modified actually": "Cette entrée est en cours de modification actuellement",
@@ -365,6 +364,7 @@
     "The device attestation was rejected": "L'attestation de l'appareil a été refusée",
     "The device uses a test certificate. Enable \"Allow test devices and custom/unofficial OTA updates\" in the adapter settings to pair it": "L'appareil utilise un certificat de test. Activez « Autoriser les appareils de test et les mises à jour OTA personnalisées/non officielles » dans les paramètres de l'adaptateur pour l'appairer",
     "The device was not found in the network": "L'appareil est introuvable sur le réseau",
+    "The device was not found in the network. Its QR code offers only BLE and BLE is disabled on this host, so the device is probably not on the IP network yet. Enable BLE, or add the device to a phone ecosystem first (e.g. Apple Home or Google Home) and pair it here with a new pairing code from there": "L'appareil est introuvable sur le réseau. Son code QR ne propose que le BLE et le BLE est désactivé sur cet hôte, l'appareil n'est donc probablement pas encore sur le réseau IP. Activez le BLE, ou ajoutez d'abord l'appareil à un écosystème de téléphone (par ex. Apple Home ou Google Home) et appairez-le ici avec un nouveau code d'appairage provenant de celui-ci",
     "The device is already paired with this controller": "L'appareil est déjà appairé avec ce contrôleur",
     "The node was removed, but the device could not be told to leave. It may still be paired with this controller and needs a factory reset before it can be paired again.": "Le nœud a été supprimé, mais l'appareil n'a pas pu être informé de le quitter. Il peut rester appairé avec ce contrôleur et nécessite une réinitialisation d'usine avant de pouvoir être appairé à nouveau."
 }

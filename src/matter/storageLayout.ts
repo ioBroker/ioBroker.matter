@@ -104,6 +104,45 @@ export namespace StorageLayout {
         return configured;
     }
 
+    const LOCK_FILE = 'matter.lock';
+    const PID_FILE = 'matter.pid';
+
+    /**
+     * Remove the storage locks matter.js left in `dirs` and below them.
+     *
+     * matter.js removes its lock files only when the process exits normally, so a power failure or a hard kill
+     * leaves them behind. It then takes a lock as held when another process got the recorded PID after a reboot,
+     * and the storage does not open. js-controller starts one process per instance, so any lock found before this
+     * process opened its storages is a leftover. Call it before any storage is opened.
+     */
+    export async function removeLeftoverLocks(dirs: string[], log: Log): Promise<void> {
+        for (const dir of dirs) {
+            let entries: string[];
+            try {
+                entries = await fs.readdir(dir, { recursive: true });
+            } catch {
+                continue;
+            }
+            for (const entry of entries) {
+                if (path.basename(entry) !== LOCK_FILE) {
+                    continue;
+                }
+                const lockDir = path.join(dir, path.dirname(entry));
+                const pidFile = path.join(lockDir, PID_FILE);
+                const pid = (await fs.readFile(pidFile, 'utf8').catch(() => '')).trim().split(/\s+/)[0] || 'unknown';
+                try {
+                    await fs.rm(path.join(lockDir, LOCK_FILE), { force: true });
+                    await fs.rm(pidFile, { force: true });
+                    log.warn(
+                        `Removed the storage lock of ${lockDir} left by a previous run (pid ${pid}). The adapter was not stopped cleanly, e.g. by a power failure.`,
+                    );
+                } catch (error) {
+                    log.warn(`Can not remove the storage lock of ${lockDir}: ${error.message}`);
+                }
+            }
+        }
+    }
+
     /**
      * Move everything that used to share the instance data directory to where it belongs now.
      *

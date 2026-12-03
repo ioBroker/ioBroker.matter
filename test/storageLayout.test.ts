@@ -227,3 +227,57 @@ describe('StorageLayout.relocate', () => {
         strictEqual(readFileSync(join(customOtaDir, 'my-image.ota'), 'utf8'), 'hand imported');
     });
 });
+
+describe('StorageLayout.removeLeftoverLocks', () => {
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), 'matter-locks-'));
+        dataDir = join(root, 'matter.0');
+        cacheDir = join(root, 'matter.0.cache');
+        mkdirSync(dataDir);
+        mkdirSync(join(cacheDir, 'ota'), { recursive: true });
+    });
+
+    afterEach(() => {
+        rmSync(root, { recursive: true, force: true });
+    });
+
+    it('removes the lock and pid files left in the storages and below them, with a warning each', async () => {
+        writeFileSync(join(dataDir, 'matter.lock'), '');
+        writeFileSync(join(dataDir, 'matter.pid'), '2087 228c20699dd9506e');
+        writeFileSync(join(cacheDir, 'ota', 'matter.lock'), '');
+        writeFileSync(join(cacheDir, 'ota', 'matter.pid'), '3751 228c20699dd9506e');
+        writeFileSync(join(cacheDir, 'ota', 'driver.json'), '{}');
+        const log = makeLog();
+
+        await StorageLayout.removeLeftoverLocks([dataDir, cacheDir], log);
+
+        deepStrictEqual(readdirSync(dataDir), []);
+        deepStrictEqual(readdirSync(join(cacheDir, 'ota')), ['driver.json']);
+        strictEqual(log.warnings.length, 2);
+        ok(log.warnings.some(warning => warning.includes('pid 2087')));
+        ok(log.warnings.some(warning => warning.includes('pid 3751')));
+    });
+
+    it('removes a lock without a pid file, and leaves a pid file without a lock alone', async () => {
+        writeFileSync(join(dataDir, 'matter.lock'), '');
+        writeFileSync(join(cacheDir, 'ota', 'matter.pid'), '3751 228c20699dd9506e');
+        const log = makeLog();
+
+        await StorageLayout.removeLeftoverLocks([dataDir, cacheDir], log);
+
+        deepStrictEqual(readdirSync(dataDir), []);
+        deepStrictEqual(readdirSync(join(cacheDir, 'ota')), ['matter.pid']);
+        deepStrictEqual(log.warnings.length, 1);
+        ok(log.warnings[0].includes('pid unknown'));
+    });
+
+    it('does nothing for storages without a lock and for a directory that does not exist', async () => {
+        writeFileSync(join(dataDir, 'nodes.peer1.endpoints.0.29.0'), '{}');
+        const log = makeLog();
+
+        await StorageLayout.removeLeftoverLocks([dataDir, join(root, 'missing')], log);
+
+        deepStrictEqual(readdirSync(dataDir), ['nodes.peer1.endpoints.0.29.0']);
+        deepStrictEqual(log.warnings, []);
+    });
+});

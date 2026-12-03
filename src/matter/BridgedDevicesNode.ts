@@ -45,6 +45,11 @@ class BridgedDevices extends BaseServerNode {
         this.#devices = options.devices;
     }
 
+    /** The bridge name and id, so a log line about one of its devices also says which bridge it is. */
+    get #bridgeLabel(): string {
+        return `"${this.#parameters.deviceName}" (${this.#parameters.uuid})`;
+    }
+
     get port(): number {
         return this.#parameters.port;
     }
@@ -66,7 +71,9 @@ class BridgedDevices extends BaseServerNode {
                 await endpoint.delete();
             } catch (error) {
                 const errorText = inspect(error, { depth: 10 });
-                this.adapter.log.error(`Error removing endpoint ${endpoint.id} from bridge: ${errorText}`);
+                this.adapter.log.error(
+                    `Error removing endpoint ${endpoint.id} from bridge ${this.#bridgeLabel}: ${errorText}`,
+                );
                 attached.push(endpoint);
             }
         }
@@ -84,10 +91,14 @@ class BridgedDevices extends BaseServerNode {
             throw new Error(`Aggregator on Bridge ${deviceOptions.uuid} not initialized. Should never happen`);
         }
 
-        this.adapter.log.info(`Preparing bridged device ${deviceOptions.uuid} "${deviceOptions.name}" for bridge`);
+        this.adapter.log.info(
+            `Preparing bridged device ${deviceOptions.uuid} "${deviceOptions.name}" for bridge ${this.#bridgeLabel}`,
+        );
 
         if (this.#deviceEndpoints.has(deviceOptions.uuid)) {
-            this.adapter.log.warn(`Device ${deviceOptions.uuid} still in bridge. Removing it before re-adding`);
+            this.adapter.log.warn(
+                `Device ${deviceOptions.uuid} still in bridge ${this.#bridgeLabel}. Removing it before re-adding`,
+            );
             if (!(await this.#removeDeviceEndpoints(deviceOptions.uuid))) {
                 throw new Error(
                     `Device ${deviceOptions.uuid} "${deviceOptions.name}" has endpoints on the bridge that could not be removed, so it cannot be re-added`,
@@ -108,13 +119,15 @@ class BridgedDevices extends BaseServerNode {
                     try {
                         if (this.#aggregator.parts.has(endpoint.id)) {
                             this.adapter.log.warn(
-                                `Endpoint ${endpoint.id} already in bridge. Should never happen. Closing them before re-adding`,
+                                `Endpoint ${endpoint.id} already in bridge ${this.#bridgeLabel}. Should never happen. Closing them before re-adding`,
                             );
                             await this.#aggregator.parts.get(endpoint.id)?.close();
                         }
                     } catch (error) {
                         const errorText = inspect(error, { depth: 10 });
-                        this.adapter.log.error(`Error closing endpoint ${endpoint.id} in bridge: ${errorText}`);
+                        this.adapter.log.error(
+                            `Error closing endpoint ${endpoint.id} in bridge ${this.#bridgeLabel}: ${errorText}`,
+                        );
                     }
 
                     endpoint.behaviors.require(BridgedDeviceBasicInformationServer, {
@@ -129,7 +142,9 @@ class BridgedDevices extends BaseServerNode {
                     } catch (error) {
                         // MatterErrors might contain nested information so make sure we see all of this
                         const errorText = inspect(error, { depth: 10 });
-                        this.adapter.log.error(`Error adding endpoint ${endpoint.id} to bridge: ${errorText}`);
+                        this.adapter.log.error(
+                            `Error adding endpoint ${endpoint.id} to bridge ${this.#bridgeLabel}: ${errorText}`,
+                        );
                         erroredCount++;
                     }
                 }
@@ -144,12 +159,12 @@ class BridgedDevices extends BaseServerNode {
                 try {
                     if (this.#aggregator.parts.has(id)) {
                         this.adapter.log.warn(
-                            `Endpoint ${id} already in bridge. Should never happen. Closing them before re-adding`,
+                            `Endpoint ${id} already in bridge ${this.#bridgeLabel}. Should never happen. Closing them before re-adding`,
                         );
                         await this.#aggregator.parts.get(id)?.close();
                     }
                 } catch (error) {
-                    this.adapter.log.error(`Error closing endpoint ${id} in bridge: ${error}`);
+                    this.adapter.log.error(`Error closing endpoint ${id} in bridge ${this.#bridgeLabel}: ${error}`);
                 }
 
                 const composedEndpoint = new Endpoint(BridgedNodeEndpoint, {
@@ -172,7 +187,7 @@ class BridgedDevices extends BaseServerNode {
 
                     const errorText = inspect(error, { depth: 10 });
                     throw new Error(
-                        `Error adding endpoints to bridged device ${deviceOptions.uuid} "${deviceOptions.name}" to bridge: ${errorText}`,
+                        `Error adding endpoints to bridged device ${deviceOptions.uuid} "${deviceOptions.name}" to bridge ${this.#bridgeLabel}: ${errorText}`,
                     );
                 }
 
@@ -294,7 +309,9 @@ class BridgedDevices extends BaseServerNode {
             } catch (error) {
                 erroredCount++;
                 const errorText = inspect(error, { depth: 10 });
-                this.adapter.log.error(`Error adding device ${deviceOptions.uuid} to bridge: ${errorText}`);
+                this.adapter.log.error(
+                    `Error adding device ${deviceOptions.uuid} to bridge ${this.#bridgeLabel}: ${errorText}`,
+                );
                 const details = this.#devices.get(uuid);
                 if (details !== undefined) {
                     details.error = error.message;
@@ -304,7 +321,7 @@ class BridgedDevices extends BaseServerNode {
         }
         if (erroredCount === this.#devices.size) {
             await this.destroy();
-            throw new Error(`Could not add any device to bridge`);
+            throw new Error(`Could not add any device to bridge ${this.#bridgeLabel}`);
         }
 
         this.registerServerNodeHandlers();
@@ -321,15 +338,19 @@ class BridgedDevices extends BaseServerNode {
 
         // If the device is already commissioned we only allow to modify contained devices partially
         if (this.serverNode.lifecycle.isCommissioned) {
+            // Only the name follows a renamed configuration, for the log and the UI; the Matter identity stays
+            this.#parameters = { ...this.#parameters, deviceName: options.parameters.deviceName };
             const newDeviceList = new Set<string>();
 
             for (const { device, error, options: deviceOptions } of options.devices.values()) {
                 const uuid = deviceOptions.uuid;
-                this.adapter.log.debug(`Processing device ${uuid} "${deviceOptions.name}" in bridge`);
+                this.adapter.log.debug(
+                    `Processing device ${uuid} "${deviceOptions.name}" in bridge ${this.#bridgeLabel}`,
+                );
                 const existingDevice = this.#devices.get(uuid)?.device;
                 if (existingDevice) {
                     newDeviceList.add(uuid);
-                    this.adapter.log.debug(`Device ${uuid} already in bridge. Sync Configuration`);
+                    this.adapter.log.debug(`Device ${uuid} already in bridge ${this.#bridgeLabel}. Sync Configuration`);
                     try {
                         await existingDevice.applyConfiguration(deviceOptions);
                     } finally {
@@ -347,13 +368,13 @@ class BridgedDevices extends BaseServerNode {
                     continue;
                 }
                 newDeviceList.add(uuid);
-                this.adapter.log.info(`Adding device ${uuid} "${deviceOptions.name}" to bridge`);
+                this.adapter.log.info(`Adding device ${uuid} "${deviceOptions.name}" to bridge ${this.#bridgeLabel}`);
                 try {
                     await this.addBridgedIoBrokerDevice(device, deviceOptions);
                     this.#devices.set(uuid, { device, options: deviceOptions });
                 } catch (error) {
                     const errorText = inspect(error, { depth: 10 });
-                    this.adapter.log.error(`Error adding device ${uuid} to bridge: ${errorText}`);
+                    this.adapter.log.error(`Error adding device ${uuid} to bridge ${this.#bridgeLabel}: ${errorText}`);
                     this.#devices.set(uuid, { error: error.message, options: deviceOptions });
                 }
             }
@@ -362,13 +383,13 @@ class BridgedDevices extends BaseServerNode {
                 if (newDeviceList.has(uuid)) {
                     continue; // It is in current list and also new list, so nothing to do
                 }
-                this.adapter.log.info(`Removing device ${uuid} from bridge`);
+                this.adapter.log.info(`Removing device ${uuid} from bridge ${this.#bridgeLabel}`);
 
                 await this.#mappingDevices.get(uuid)?.destroy();
                 this.#mappingDevices.delete(uuid);
 
                 for (const endpoint of endpoints) {
-                    this.adapter.log.debug(`Removing endpoint ${endpoint.id} from bridge`);
+                    this.adapter.log.debug(`Removing endpoint ${endpoint.id} from bridge ${this.#bridgeLabel}`);
                     await endpoint.delete();
                 }
 

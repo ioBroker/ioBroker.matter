@@ -24,6 +24,7 @@ import {
     type ServerAddressUdp,
     type SoftwareUpdateInfo,
     type CommissioningDiscovery,
+    toJson,
 } from '@matter/main';
 import { GeneralCommissioning } from '@matter/main/clusters';
 import {
@@ -351,16 +352,21 @@ class Controller implements GeneralNode {
                     if (caConfig === undefined || fabricData === undefined) {
                         return { error: 'Controller fabric is not available.' };
                     }
+                    // Both hold bigint and byte values that the JSON of the message bus cannot carry; the app
+                    // decodes them with matter.js fromJson()
                     return {
                         result: {
-                            rootCertificateData: caConfig,
-                            fabricData,
+                            rootCertificateData: toJson(caConfig),
+                            fabricData: toJson(fabricData),
                         },
                     };
                 }
                 case 'controllerCompletePaseCommissioning':
                     // Completes a commissioning process that was started by the mobile app in the main controller
-                    return await this.completeCommissioningForNode(message.peerNodeId, message.discoveryData);
+                    return await this.completeCommissioningForNode(
+                        NodeId(BigInt(message.peerNodeId)),
+                        message.discoveryData,
+                    );
                 case 'controllerCancelUpdate': {
                     // Cancel an ongoing software update for a node
                     const nodeId = message.nodeId as string;

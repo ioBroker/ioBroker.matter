@@ -39,7 +39,8 @@ export function resolveThreadCredential(
     id?: string,
 ): ResolvedThreadCredential | undefined {
     if (!id || id === DEFAULT_CREDENTIAL_ID) {
-        if (config.threadNetworkName !== undefined && config.threadOperationalDataSet !== undefined) {
+        // A dataset field that was cleared in the settings is stored as an empty string
+        if (config.threadNetworkName !== undefined && config.threadOperationalDataSet) {
             return {
                 networkName: config.threadNetworkName,
                 operationalDataset: config.threadOperationalDataSet,

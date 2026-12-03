@@ -68,9 +68,9 @@ describe('resolveThreadCredential', () => {
         expect(resolveThreadCredential(base, 'nope')).to.equal(undefined);
     });
 
-    it('preserves legacy default behavior: empty-string scalars still resolve', () => {
+    it('returns undefined when the default dataset was cleared to an empty string', () => {
         const cfg: MatterControllerConfig = { threadNetworkName: '', threadOperationalDataSet: '' };
-        expect(resolveThreadCredential(cfg)).to.deep.equal({ networkName: '', operationalDataset: '' });
+        expect(resolveThreadCredential(cfg)).to.equal(undefined);
     });
 
     it('returns undefined when a named set has no dataset', () => {

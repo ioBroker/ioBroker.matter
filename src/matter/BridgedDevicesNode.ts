@@ -338,6 +338,8 @@ class BridgedDevices extends BaseServerNode {
 
         // If the device is already commissioned we only allow to modify contained devices partially
         if (this.serverNode.lifecycle.isCommissioned) {
+            // Only the name follows a renamed configuration, for the log and the UI; the Matter identity stays
+            this.#parameters = { ...this.#parameters, deviceName: options.parameters.deviceName };
             const newDeviceList = new Set<string>();
 
             for (const { device, error, options: deviceOptions } of options.devices.values()) {

@@ -33,7 +33,10 @@
               "maintenanceMode": false,
               "ledFeedback": false
             },
-            "operationalStatus": {},
+            "operationalStatus": {
+              "global": 0,
+              "lift": 0
+            },
             "supportsMaintenanceMode": true,
             "type": 0
           }
@@ -80,6 +83,7 @@
             },
             "operationalStatus": {
               "global": 0,
+              "lift": 0,
               "tilt": 0
             },
             "supportsMaintenanceMode": true,
@@ -828,6 +832,7 @@
               "thermostatSuggestions": false
             },
             "localTemperature": null,
+            "localTemperatureChangeThreshold": 50,
             "maxCoolSetpointLimit": 3000,
             "maxHeatSetpointLimit": 3000,
             "minCoolSetpointLimit": 1000,
@@ -835,6 +840,13 @@
             "minSetpointDeadBand": 0,
             "occupiedCoolingSetpoint": 1800,
             "occupiedHeatingSetpoint": 1800,
+            "supportedSystemModes": [
+              4,
+              3,
+              1,
+              7,
+              8
+            ],
             "systemMode": 1,
             "useAutomaticModeManagement": false
           }
@@ -2301,6 +2313,7 @@
               "thermostatSuggestions": false
             },
             "localTemperature": null,
+            "localTemperatureChangeThreshold": 50,
             "maxCoolSetpointLimit": 3000,
             "maxHeatSetpointLimit": 3000,
             "minCoolSetpointLimit": 1000,
@@ -2308,6 +2321,13 @@
             "minSetpointDeadBand": 0,
             "occupiedCoolingSetpoint": 1800,
             "occupiedHeatingSetpoint": 1800,
+            "supportedSystemModes": [
+              4,
+              3,
+              1,
+              7,
+              8
+            ],
             "systemMode": 1,
             "useAutomaticModeManagement": false
           }
@@ -2427,8 +2447,11 @@
               "step": false,
               "airflowDirection": false
             },
+            "manualSpeed": true,
+            "offAllowed": false,
             "percentCurrent": 66,
-            "percentSetting": 66
+            "percentSetting": 66,
+            "variableSpeed": true
           }
         },
         "parts": []
@@ -2471,6 +2494,8 @@
               "step": false,
               "airflowDirection": true
             },
+            "manualSpeed": true,
+            "offAllowed": true,
             "percentCurrent": 40,
             "percentSetting": 40,
             "rockSetting": {
@@ -2482,7 +2507,8 @@
               "rockLeftRight": true,
               "rockUpDown": true,
               "rockRound": false
-            }
+            },
+            "variableSpeed": true
           },
           "onOff": {
             "featureMap": {
@@ -2624,8 +2650,11 @@
               "step": false,
               "airflowDirection": false
             },
+            "manualSpeed": true,
+            "offAllowed": false,
             "percentCurrent": 100,
-            "percentSetting": 100
+            "percentSetting": 100,
+            "variableSpeed": true
           },
           "hepaFilterMonitoring": {
             "changeIndication": 0,
@@ -2667,8 +2696,11 @@
               "step": false,
               "airflowDirection": false
             },
+            "manualSpeed": true,
+            "offAllowed": true,
             "percentCurrent": 100,
-            "percentSetting": 100
+            "percentSetting": 100,
+            "variableSpeed": true
           },
           "onOff": {
             "featureMap": {

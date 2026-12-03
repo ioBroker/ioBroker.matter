@@ -177,6 +177,15 @@ describe('SpeakerToIoBroker (controller: Matter reports to ioBroker states)', ()
         });
     }).timeout(20000);
 
+    it('sends no command for a SET written as null', async () => {
+        await withSpeaker(true, async (_device, adapter) => {
+            const state: ioBroker.State = { val: null, ack: false, ts: Date.now(), lc: Date.now(), from: 'test', q: 0 };
+            await SubscribeManager.observer(`${adapter.namespace}.${BASE_ID}.SET`, state);
+            expect(adapter.debugs.filter(message => message.startsWith('Received state change'))).to.have.length(1);
+            expect(adapter.debugs.filter(message => message.startsWith('Handle change event'))).to.deep.equal([]);
+        });
+    }).timeout(20000);
+
     it('keeps the level mapping of CurrentLevel next to MUTE', async () => {
         await withSpeaker(false, async (device, adapter) => {
             expect(adapter.valueOf(BASE_ID, 'MUTE')).to.equal(true);

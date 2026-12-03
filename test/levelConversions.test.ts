@@ -20,6 +20,7 @@ import { SubscribeManager } from '../src/lib/SubscribeManager';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
 import matterDeviceFabric from '../src/matter/to-matter/matterFactory';
 import type { GenericDeviceToMatter } from '../src/matter/to-matter/GenericDeviceToMatter';
+import { fromMatterPosition } from '../src/matter/to-iobroker/WindowCoveringToIoBroker';
 
 import type { BlindButtons } from '../src/lib/devices/BlindButtons';
 import type { Ct } from '../src/lib/devices/Ct';
@@ -285,6 +286,16 @@ describe('level conversions', function () {
 
     after(() => {
         Logger.defaultLogLevel = previousLogLevel;
+    });
+
+    describe('fromMatterPosition', () => {
+        it('turns 100ths of percent closed into percent open', () => {
+            expect(fromMatterPosition(2500)).to.equal(75);
+        });
+
+        it('leaves an unknown position unknown instead of open', () => {
+            expect(fromMatterPosition(null)).to.equal(undefined);
+        });
     });
 
     describe('MatterConverters.toMatterMeasurement', () => {
@@ -772,6 +783,70 @@ describe('level conversions', function () {
             expect(mounted.adapter.valueOf('SET')).to.equal(LightingLevel.toPercent(200));
             expect(mounted.adapter.valueOf('ON_SET')).to.equal(false);
             expect(endpoint.state.onOff.onOff).to.equal(false);
+        });
+    });
+
+    describe('Level commands with on/off to MinLevel', () => {
+        it('turns the light off once it reports the minimum after a MoveToLevelWithOnOff to MinLevel', async () => {
+            const mounted = await mount(Types.dimmer, { SET: percent(50), ON_SET: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            await levelCommand(endpoint, 'moveToLevelWithOnOff', { level: LightingLevel.MIN, transitionTime: 10 });
+            await waitFor(() => mounted.adapter.valueOf('SET') === 1);
+            await mounted.adapter.pushValue('SET', 20);
+            expect(writesOf(mounted, 'ON_SET')).to.deep.equal([]);
+            expect(endpoint.state.onOff.onOff).to.equal(true);
+
+            await mounted.adapter.pushValue('SET', 1);
+            await waitFor(() => mounted.adapter.valueOf('ON_SET') === false);
+            expect(writesOf(mounted, 'ON_SET')).to.deep.equal(['ON_SET=false']);
+            expect(endpoint.state.onOff.onOff).to.equal(false);
+        });
+
+        it('turns the light off at the minimum after a MoveWithOnOff and a StepWithOnOff down', async () => {
+            const commands: Array<[command: string, request: Record<string, unknown>]> = [
+                ['moveWithOnOff', { moveMode: LevelControl.MoveMode.Down, rate: 50 }],
+                ['stepWithOnOff', { stepMode: LevelControl.StepMode.Down, stepSize: 200, transitionTime: 0 }],
+            ];
+            for (const [command, request] of commands) {
+                const mounted = await mount(Types.dimmer, { SET: percent(50), ON_SET: bool(true) });
+                const [endpoint] = endpointsOf(mounted);
+                await levelCommand(endpoint, command, request);
+                await waitFor(() => mounted.adapter.valueOf('SET') === 1);
+                await mounted.adapter.pushValue('SET', 1);
+                await waitFor(() => mounted.adapter.valueOf('ON_SET') === false);
+                expect(endpoint.state.onOff.onOff, command).to.equal(false);
+            }
+        });
+
+        it('keeps the light on when it reports the minimum after a MoveToLevelWithOnOff above MinLevel', async () => {
+            const mounted = await mount(Types.dimmer, { SET: percent(50), ON_SET: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            await levelCommand(endpoint, 'moveToLevelWithOnOff', { level: 200, transitionTime: 0 });
+            await waitFor(() => mounted.adapter.valueOf('SET') === LightingLevel.toPercent(200));
+            await mounted.adapter.pushValue('SET', 1);
+            await new Promise(resolve => setTimeout(resolve, 50));
+            expect(writesOf(mounted, 'ON_SET')).to.deep.equal([]);
+            expect(endpoint.state.onOff.onOff).to.equal(true);
+        });
+
+        it('turns a light without a dimmer state off for a MoveToLevelWithOnOff to MinLevel', async () => {
+            const mounted = await mount(Types.ct, { ON: bool(true), TEMPERATURE: num(4000, 'K') });
+            const [endpoint] = endpointsOf(mounted);
+            await levelCommand(endpoint, 'moveToLevelWithOnOff', { level: LightingLevel.MIN, transitionTime: 0 });
+            await waitFor(() => mounted.adapter.valueOf('ON') === false);
+            expect(writesOf(mounted, 'ON')).to.deep.equal(['ON=false']);
+            expect(endpoint.state.onOff.onOff).to.equal(false);
+        });
+
+        it('keeps the light on at the minimum after a MoveToLevel without on/off', async () => {
+            const mounted = await mount(Types.dimmer, { SET: percent(50), ON_SET: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            await levelCommand(endpoint, 'moveToLevel', { level: LightingLevel.MIN, transitionTime: 0 });
+            await waitFor(() => mounted.adapter.valueOf('SET') === 1);
+            await mounted.adapter.pushValue('SET', 1);
+            await new Promise(resolve => setTimeout(resolve, 50));
+            expect(writesOf(mounted, 'ON_SET')).to.deep.equal([]);
+            expect(endpoint.state.onOff.onOff).to.equal(true);
         });
     });
 

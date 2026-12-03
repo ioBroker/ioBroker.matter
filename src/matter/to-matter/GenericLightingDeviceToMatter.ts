@@ -125,18 +125,23 @@ export abstract class GenericLightingDeviceToMatter extends GenericElectricityDa
         }
         this.matterEvents.on(
             this.#matterEndpoint.eventsOf(IoBrokerEvents).dimmerLevelControlled,
-            async (level, transitionTime) => {
+            async (level, transitionTime, offAtMinLevel) => {
                 if (!dimmable.hasDimmer()) {
                     await this.#matterEndpoint.setStateOf(EventedLightingLevelControlServer, {
                         currentLevel: LightingLevel.MAX,
                     });
+                    await mapping.matterLevelControlled(level, undefined, offAtMinLevel);
                     return;
                 }
-                await mapping.matterLevelControlled(level, async () => {
-                    if (dimmable.hasTransitionTime() && transitionTime !== null && transitionTime !== undefined) {
-                        await dimmable.setTransitionTime(transitionTime * 100);
-                    }
-                });
+                await mapping.matterLevelControlled(
+                    level,
+                    async () => {
+                        if (dimmable.hasTransitionTime() && transitionTime !== null && transitionTime !== undefined) {
+                            await dimmable.setTransitionTime(transitionTime * 100);
+                        }
+                    },
+                    offAtMinLevel,
+                );
             },
         );
     }
@@ -165,10 +170,7 @@ export abstract class GenericLightingDeviceToMatter extends GenericElectricityDa
         );
     }
 
-    /**
-     * Converts a percent to a valid Level Matter value, see {@link LightingLevel.fromPercent}. NaN, which an ioBroker
-     * state without a value gives, becomes the minimum level.
-     */
+    /** Converts a percent to a valid Level Matter value, see {@link LightingLevel.fromPercent}. */
     asMatterLevel(value: number): number {
         return LightingLevel.fromPercent(this.#ioBrokerDevice.cropValue(value, 0, 100));
     }

@@ -1,8 +1,19 @@
 import { expect } from 'chai';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DeviceTypeId, Environment, LogLevel, Logger, ServerNode, Time, Timestamp, VendorId } from '@matter/main';
-import { MeasurementType } from '@matter/main/types';
+import {
+    Bytes,
+    DeviceTypeId,
+    type Endpoint,
+    Environment,
+    LogLevel,
+    Logger,
+    ServerNode,
+    Time,
+    Timestamp,
+    VendorId,
+} from '@matter/main';
+import { MeasurementType, Status, StatusResponseError } from '@matter/main/types';
 import {
     ConcentrationMeasurement,
     PowerSource,
@@ -14,13 +25,17 @@ import {
     RvcCleanMode,
     RvcOperationalState,
     RvcRunMode,
+    Thermostat,
+    WindowCovering,
 } from '@matter/main/clusters';
 import { StateType, Types } from '@iobroker/type-detector';
 import DeviceFactory from '../src/lib/DeviceFactory';
 import { PropertyType } from '../src/lib/devices/DeviceStateObject';
+import { Blind } from '../src/lib/devices/Blind';
 import type { DetectedDevice, DeviceOptions, GenericDevice } from '../src/lib/devices/GenericDevice';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
+import { OnOffServer } from '@matter/main/behaviors';
 import matterDeviceFabric from '../src/matter/to-matter/matterFactory';
 import type { GenericDeviceToMatter } from '../src/matter/to-matter/GenericDeviceToMatter';
 import { AirPurifierToMatter } from '../src/matter/to-matter/AirPurifierToMatter';
@@ -35,6 +50,9 @@ import { VacuumCleanerToMatter } from '../src/matter/to-matter/VacuumCleanerToMa
 import { BaseServerNode } from '../src/matter/BaseServerNode';
 import type { MatterAdapter } from '../src/main';
 import type { StructuredJsonFormData } from '../src/lib/JsonConfigUtils';
+import { IoFanControlServer } from '../src/matter/behaviors/IoFanControlServer';
+import { remoteWriteContext } from './helpers/remoteActor';
+import { EventedWindowCoveringServer } from '../src/matter/behaviors/EventedWindowCoveringServer';
 
 // ---------------------------------------------------------------------------------------------------------------
 // ioBroker side: a mock adapter that serves exactly the states a test asks for, so the hasX() gating in the
@@ -147,7 +165,17 @@ class MockAdapter {
         return state;
     }
 
+    /** Lets every state write fail, as a refused write of the real adapter would. */
+    failWrites = false;
+
+    /** While set, every state write waits for this promise, as a slow write of the real adapter would. */
+    heldWrites?: Promise<void>;
+
     async setForeignStateAsync(id: string, value: any): Promise<void> {
+        await this.heldWrites;
+        if (this.failWrites) {
+            throw new Error(`Write of ${id} refused`);
+        }
         const val = typeof value === 'object' && value !== null && 'val' in value ? value.val : value;
         this.#values.set(id, { val, ack: true, ts: Date.now() } as ioBroker.State);
     }
@@ -166,11 +194,37 @@ class MockAdapter {
     unsubscribeStates(): void {}
     async extendObjectAsync(): Promise<void> {}
     extendObject(): void {}
-    setTimeout(callback: () => void, ms: number): any {
-        return setTimeout(callback, ms);
+    readonly #timers = new Map<NodeJS.Timeout, () => void>();
+    setTimeout(callback: () => void, ms: number): NodeJS.Timeout {
+        const timer = setTimeout(() => {
+            this.#timers.delete(timer);
+            callback();
+        }, ms);
+        this.#timers.set(timer, callback);
+        return timer;
     }
-    clearTimeout(timer: any): void {
-        clearTimeout(timer);
+    clearTimeout(timer: NodeJS.Timeout | undefined): void {
+        if (timer !== undefined) {
+            this.#timers.delete(timer);
+            clearTimeout(timer);
+        }
+    }
+    /** Runs every pending timer now instead of after its delay. */
+    async fireAllTimers(): Promise<void> {
+        const pending = [...this.#timers];
+        this.#timers.clear();
+        for (const [timer, callback] of pending) {
+            clearTimeout(timer);
+            callback();
+        }
+        await settle();
+    }
+}
+
+/** Lets the async work that Matter events and timers started finish. */
+async function settle(): Promise<void> {
+    for (let round = 0; round < 10; round++) {
+        await new Promise(resolve => setImmediate(resolve));
     }
 }
 
@@ -261,6 +315,51 @@ async function mount(
 
 function endpointsOf(mounted: Mounted): any[] {
     return mounted.converter.matterEndpoints;
+}
+
+/**
+ * Writes FanControl attributes of the first endpoint as a remote client, each in its own transaction like a network
+ * write request. Resolves to the first refusing status, if any; the other attributes are still written.
+ */
+async function clientFanControlWrite(mounted: Mounted, values: Record<string, unknown>): Promise<Status | undefined> {
+    const [endpoint] = mounted.converter.matterEndpoints;
+    let refused: Status | undefined;
+    for (const [name, value] of Object.entries(values)) {
+        try {
+            await remoteWriteContext(mounted.node).act(context => {
+                Object.assign(endpoint.agentFor(context).get(IoFanControlServer).state, { [name]: value });
+            });
+        } catch (error) {
+            const status = StatusResponseError.of(error)?.code;
+            if (status === undefined) {
+                throw error;
+            }
+            refused ??= status;
+        }
+    }
+    return refused;
+}
+
+/** Writes SystemMode as a remote client; returns the status of a refused write. */
+async function clientSystemModeWrite(mounted: Mounted, systemMode: Thermostat.SystemMode): Promise<Status | undefined> {
+    const [endpoint] = mounted.converter.matterEndpoints;
+    const thermostat = endpoint.behaviors.supported.thermostat;
+    try {
+        await remoteWriteContext(mounted.node).act(context => {
+            Object.assign(endpoint.agentFor(context).get(thermostat).state, { systemMode });
+        });
+    } catch (error) {
+        const status = StatusResponseError.of(error)?.code;
+        if (status === undefined) {
+            throw error;
+        }
+        return status;
+    }
+    return undefined;
+}
+
+async function stateValue(mounted: Mounted, name: string): Promise<unknown> {
+    return (await mounted.adapter.getForeignStateAsync(mounted.adapter.idOf(name)))?.val;
 }
 
 /** The maintenance cluster wiring of {@link BaseServerNode}, which both node types share, without a node around it. */
@@ -390,6 +489,223 @@ describe('to-matter converters for type-detector v6 device types', function () {
             expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Off);
             expect(endpoint.state.fanControl.percentCurrent).to.equal(0);
         });
+
+        it('writes a controller PercentSetting to SPEED_LEVEL and moves FanMode and SPEED to its step', async () => {
+            const mounted = await mount(Types.fan, {
+                SPEED: enumeration(FAN_SPEEDS, 2),
+                POWER: bool(true),
+                SPEED_LEVEL: percent(20),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Low);
+            expect(await clientFanControlWrite(mounted, { percentSetting: 90 })).to.equal(undefined);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.High);
+            expect(endpoint.state.fanControl.percentSetting).to.equal(90);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(90);
+            expect(await stateValue(mounted, 'SPEED_LEVEL')).to.equal(90);
+            expect(await stateValue(mounted, 'SPEED')).to.equal(FAN_SPEEDS.indexOf('HIGH'));
+        });
+
+        it('characterization: writes a controller PercentSetting within the range of the fan mode to SPEED_LEVEL', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(FAN_SPEEDS, 2), SPEED_LEVEL: percent(20) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(await clientFanControlWrite(mounted, { percentSetting: 25 })).to.equal(undefined);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Low);
+            expect(await stateValue(mounted, 'SPEED_LEVEL')).to.equal(25);
+        });
+
+        it('switches OnOff off when a controller sets fanMode Off on a fan with a power state', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(FAN_SPEEDS, 3), POWER: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.Off })).to.equal(undefined);
+            expect(await stateValue(mounted, 'POWER')).to.equal(false);
+            expect(endpoint.state.onOff.onOff).to.equal(false);
+        });
+
+        it('stores a controller FanMode On as High and writes SPEED HIGH', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(FAN_SPEEDS, 2), POWER: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.On })).to.equal(undefined);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.High);
+            expect(endpoint.state.fanControl.percentSetting).to.equal(100);
+            expect(await stateValue(mounted, 'SPEED')).to.equal(FAN_SPEEDS.indexOf('HIGH'));
+        });
+
+        it('reports a controller Off command of a fan with a power state as fanMode Off', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(FAN_SPEEDS, 3), POWER: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            await remoteWriteContext(mounted.node, true).act(context =>
+                endpoint.agentFor(context).get(OnOffServer).off(),
+            );
+            expect(await stateValue(mounted, 'POWER')).to.equal(false);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Off);
+        });
+
+        it('refuses a controller Off for a fan without a power or level state', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(FAN_SPEEDS, 3) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.Off })).to.equal(
+                Status.InvalidInState,
+            );
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Medium);
+        });
+
+        it('writes a controller AirflowDirection to AIRFLOW_DIRECTION of a fan and shows SWING changes', async () => {
+            const mounted = await mount(Types.fan, {
+                SPEED: enumeration(FAN_SPEEDS, 3),
+                SWING: enumeration(['HORIZONTAL', 'STATIONARY'], 1),
+                AIRFLOW_DIRECTION: enumeration(AIRFLOW_DIRECTIONS, 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(
+                await clientFanControlWrite(mounted, { airflowDirection: FanControl.AirflowDirection.Reverse }),
+            ).to.equal(undefined);
+            expect(await stateValue(mounted, 'AIRFLOW_DIRECTION')).to.equal(1);
+            expect(endpoint.state.fanControl.rockSetting.rockLeftRight).to.equal(false);
+            await mounted.adapter.pushValue('SWING', 0);
+            expect(endpoint.state.fanControl.rockSetting.rockLeftRight).to.equal(true);
+        });
+
+        it('switches a fan whose SPEED labels are no known speed names through POWER', async () => {
+            const mounted = await mount(Types.fan, {
+                SPEED: enumeration(['stop', 'slow', 'fast'], 1),
+                POWER: bool(true),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.fanModeSequence).to.equal(FanControl.FanModeSequence.OffHigh);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.High);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.Off })).to.equal(undefined);
+            expect(await stateValue(mounted, 'POWER')).to.equal(false);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.High })).to.equal(undefined);
+            expect(await stateValue(mounted, 'POWER')).to.equal(true);
+        });
+
+        it('refuses every speed for a fan whose SPEED labels are no known speed names and that has no POWER', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(['stop', 'slow', 'fast'], 1) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Off);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.High })).to.equal(
+                Status.InvalidInState,
+            );
+            expect(endpoint.state.fanControl.offAllowed).to.equal(false);
+        });
+
+        it('reads SPEED, SWING and AIRFLOW_DIRECTION labels in lower case as the known names', async () => {
+            const mounted = await mount(Types.fan, {
+                SPEED: enumeration(['auto', 'low', 'high'], 2),
+                SWING: enumeration(['horizontal', 'stationary'], 1),
+                AIRFLOW_DIRECTION: enumeration(['forward', 'reverse'], 1),
+                POWER: bool(true),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.fanModeSequence).to.equal(FanControl.FanModeSequence.OffLowHighAuto);
+            expect(endpoint.state.fanControl.airflowDirection).to.equal(FanControl.AirflowDirection.Reverse);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.High);
+            expect(endpoint.state.fanControl.rockSupport).to.deep.include({ rockLeftRight: true });
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.Low })).to.equal(undefined);
+            expect(await stateValue(mounted, 'SPEED')).to.equal(1);
+            expect(
+                await clientFanControlWrite(mounted, {
+                    rockSetting: { rockLeftRight: true, rockUpDown: false, rockRound: false },
+                }),
+            ).to.equal(undefined);
+            expect(await stateValue(mounted, 'SWING')).to.equal(0);
+        });
+
+        it('switches a fan whose SPEED lists no values through POWER and never writes SPEED', async () => {
+            const mounted = await mount(Types.fan, { SPEED: num(2), POWER: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.fanModeSequence).to.equal(FanControl.FanModeSequence.OffHigh);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.High);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.Off })).to.equal(undefined);
+            expect(await stateValue(mounted, 'POWER')).to.equal(false);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.High })).to.equal(undefined);
+            expect(await stateValue(mounted, 'POWER')).to.equal(true);
+            expect(await stateValue(mounted, 'SPEED')).to.equal(2);
+        });
+
+        it('shows a number SWING without listed values as rocking and writes 1 / 0', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(FAN_SPEEDS, 3), SWING: num(1) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.rockSetting).to.deep.include({ rockLeftRight: true });
+            const none = { rockLeftRight: false, rockUpDown: false, rockRound: false };
+            expect(await clientFanControlWrite(mounted, { rockSetting: none })).to.equal(undefined);
+            expect(await stateValue(mounted, 'SWING')).to.equal(0);
+            await mounted.adapter.pushValue('SWING', 1);
+            expect(endpoint.state.fanControl.rockSetting).to.deep.include({ rockLeftRight: true });
+        });
+
+        it('shows a boolean SWING that is off as not rocking', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(FAN_SPEEDS, 3), SWING: bool(false) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.rockSetting).to.deep.equal({
+                rockLeftRight: false,
+                rockUpDown: false,
+                rockRound: false,
+            });
+        });
+
+        it('switches a fan without POWER off and on again while SPEED is AUTO', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(FAN_SPEEDS, 0), SPEED_LEVEL: percent(40) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Auto);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.Off })).to.equal(undefined);
+            expect(await stateValue(mounted, 'SPEED_LEVEL')).to.equal(0);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Off);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.Auto })).to.equal(undefined);
+            expect(await stateValue(mounted, 'SPEED_LEVEL')).to.equal(40);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Auto);
+        });
+
+        it('refuses a step for a fan whose SPEED lists only AUTO, also with SPEED_LEVEL', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(['AUTO'], 0), SPEED_LEVEL: percent(40) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.High })).to.equal(
+                Status.InvalidInState,
+            );
+            expect(await clientFanControlWrite(mounted, { percentSetting: 60 })).to.equal(Status.InvalidInState);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Auto);
+        });
+
+        it('shows SPEED_LEVEL and AIRFLOW_DIRECTION changes of a fan', async () => {
+            const mounted = await mount(Types.fan, {
+                SPEED: enumeration(FAN_SPEEDS, 2),
+                POWER: bool(true),
+                SPEED_LEVEL: percent(20),
+                AIRFLOW_DIRECTION: enumeration(AIRFLOW_DIRECTIONS, 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('SPEED_LEVEL', 25);
+            expect(endpoint.state.fanControl.percentSetting).to.equal(25);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(25);
+            await mounted.adapter.pushValue('AIRFLOW_DIRECTION', 1);
+            expect(endpoint.state.fanControl.airflowDirection).to.equal(FanControl.AirflowDirection.Reverse);
+        });
+
+        it('writes a local FanControl change of a fan not to ioBroker', async () => {
+            const mounted = await mount(Types.fan, { SPEED: enumeration(FAN_SPEEDS, 2), POWER: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            await endpoint.setStateOf(IoFanControlServer, { fanMode: FanControl.FanMode.High, percentSetting: 100 });
+            expect(await stateValue(mounted, 'SPEED')).to.equal(FAN_SPEEDS.indexOf('LOW'));
+        });
+
+        it('refuses a controller RockSetting direction the swing state does not list', async () => {
+            const mounted = await mount(Types.fan, {
+                SPEED: enumeration(FAN_SPEEDS, 3),
+                SWING: enumeration(['HORIZONTAL', 'STATIONARY'], 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.rockSupport).to.deep.equal({
+                rockLeftRight: true,
+                rockUpDown: false,
+                rockRound: false,
+            });
+            expect(await clientFanControlWrite(mounted, { rockSetting: { rockUpDown: true } })).to.equal(
+                Status.ConstraintError,
+            );
+            expect(await clientFanControlWrite(mounted, { rockSetting: { rockLeftRight: true } })).to.equal(undefined);
+            expect(await stateValue(mounted, 'SWING')).to.equal(0);
+        });
     });
 
     describe('AirConditionerToMatter', () => {
@@ -401,6 +717,809 @@ describe('to-matter converters for type-detector v6 device types', function () {
             const [endpoint] = endpointsOf(mounted);
             expect(endpoint.state.fanControl.rockSupport.rockLeftRight).to.equal(true);
             expect(endpoint.state.fanControl.rockSetting.rockLeftRight).to.equal(true);
+        });
+
+        it('gives a swing-only air conditioner no Auto fan mode and only the rock directions it lists', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                SWING: enumeration(['HORIZONTAL', 'STATIONARY'], 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.featureMap.auto).to.equal(false);
+            expect(endpoint.state.fanControl.fanModeSequence).to.equal(FanControl.FanModeSequence.OffHigh);
+            expect(endpoint.state.fanControl.rockSupport).to.deep.equal({
+                rockLeftRight: true,
+                rockUpDown: false,
+                rockRound: false,
+            });
+        });
+
+        it('writes a controller PercentSetting to the SPEED of an air conditioner', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                POWER: bool(true),
+                SPEED: enumeration(FAN_SPEEDS, 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Auto);
+            expect(await clientFanControlWrite(mounted, { percentSetting: 20 })).to.equal(undefined);
+            expect(await stateValue(mounted, 'SPEED')).to.equal(FAN_SPEEDS.indexOf('LOW'));
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.Low);
+            expect(endpoint.state.fanControl.percentSetting).to.equal(20);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(33);
+        });
+
+        it('reads MODE, SPEED, SWING and AIRFLOW_DIRECTION labels of an air conditioner in lower case', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                MODE: enumeration(['auto', 'cool', 'off'], 1),
+                SPEED: enumeration(['auto', 'low', 'high'], 2),
+                SWING: enumeration(['vertical', 'stationary'], 0),
+                AIRFLOW_DIRECTION: enumeration(['forward', 'reverse'], 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.thermostat.systemMode).to.equal(Thermostat.SystemMode.Cool);
+            expect(endpoint.state.fanControl.fanModeSequence).to.equal(FanControl.FanModeSequence.OffLowHighAuto);
+            expect(endpoint.state.fanControl.rockSetting).to.deep.include({ rockUpDown: true });
+            expect(endpoint.state.fanControl.airflowDirection).to.equal(FanControl.AirflowDirection.Reverse);
+            await mounted.adapter.pushValue('MODE', 2);
+            expect(endpoint.state.onOff.onOff).to.equal(false);
+        });
+
+        it('shows a number SWING of an air conditioner without listed values as rocking', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                POWER: bool(true),
+                SWING: num(1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.rockSetting).to.deep.include({ rockLeftRight: true });
+        });
+
+        it('reports PercentCurrent 0 while the MODE of an air conditioner without POWER is OFF', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                MODE: enumeration(['AUTO', 'COOL', 'OFF'], 1),
+                SPEED: enumeration(FAN_SPEEDS, 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(100);
+            await mounted.adapter.pushValue('MODE', 2);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(0);
+        });
+
+        it('reports PercentCurrent 0 right after a controller switches an air conditioner off by OnOff', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                POWER: bool(true),
+                SPEED: enumeration(FAN_SPEEDS, 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(100);
+            await remoteWriteContext(mounted.node, true).act(context =>
+                endpoint.agentFor(context).get(OnOffServer).off(),
+            );
+            expect(await stateValue(mounted, 'POWER')).to.equal(false);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(0);
+            await remoteWriteContext(mounted.node, true).act(context =>
+                endpoint.agentFor(context).get(OnOffServer).on(),
+            );
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(100);
+        });
+
+        it('reports PercentCurrent 0 right after a controller sets the SystemMode of an air conditioner to Off', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                MODE: enumeration(['AUTO', 'COOL', 'OFF'], 1),
+                SPEED: enumeration(FAN_SPEEDS, 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            const thermostat = endpoint.behaviors.supported.thermostat;
+            const writeSystemMode = async (systemMode: Thermostat.SystemMode): Promise<void> => {
+                await remoteWriteContext(mounted.node).act(context => {
+                    Object.assign(endpoint.agentFor(context).get(thermostat).state, { systemMode });
+                });
+            };
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(100);
+            await writeSystemMode(Thermostat.SystemMode.Off);
+            expect(await stateValue(mounted, 'MODE')).to.equal(2);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(0);
+            await writeSystemMode(Thermostat.SystemMode.Cool);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(100);
+        });
+
+        it('exposes the fan of an air conditioner that only has SPEED_LEVEL and writes its PercentSetting', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                POWER: bool(true),
+                SPEED_LEVEL: percent(20),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.fanModeSequence).to.equal(FanControl.FanModeSequence.OffHigh);
+            expect(endpoint.state.fanControl.percentSetting).to.equal(20);
+            expect(await clientFanControlWrite(mounted, { percentSetting: 25 })).to.equal(undefined);
+            expect(await stateValue(mounted, 'SPEED_LEVEL')).to.equal(25);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(25);
+        });
+
+        it('reports PercentCurrent 0 while the MODE of an air conditioner with POWER is OFF', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                POWER: bool(true),
+                MODE: enumeration(['AUTO', 'COOL', 'OFF'], 1),
+                SPEED: enumeration(FAN_SPEEDS, 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(100);
+            await mounted.adapter.pushValue('MODE', 2);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(0);
+            await mounted.adapter.pushValue('MODE', 1);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(100);
+        });
+
+        it('updates the fan when MODE changes to a value Matter has no system mode for', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                POWER: bool(true),
+                MODE: enumeration(['COOL', 'OFF', 'VENDOR_SPECIAL'], 1),
+                SPEED: enumeration(FAN_SPEEDS, 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(0);
+            await mounted.adapter.pushValue('MODE', 2);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(100);
+        });
+
+        it('shows SPEED_LEVEL and AIRFLOW_DIRECTION changes of an air conditioner', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                POWER: bool(true),
+                SPEED_LEVEL: percent(20),
+                AIRFLOW_DIRECTION: enumeration(AIRFLOW_DIRECTIONS, 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('SPEED_LEVEL', 70);
+            expect(endpoint.state.fanControl.percentSetting).to.equal(70);
+            await mounted.adapter.pushValue('AIRFLOW_DIRECTION', 1);
+            expect(endpoint.state.fanControl.airflowDirection).to.equal(FanControl.AirflowDirection.Reverse);
+        });
+
+        it('exposes the fan of an air conditioner that only has AIRFLOW_DIRECTION', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                AIRFLOW_DIRECTION: enumeration(AIRFLOW_DIRECTIONS, 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.featureMap.airflowDirection).to.equal(true);
+            expect(endpoint.state.fanControl.airflowDirection).to.equal(FanControl.AirflowDirection.Reverse);
+        });
+
+        it('exposes and writes the AIRFLOW_DIRECTION of an air conditioner', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                SPEED: enumeration(FAN_SPEEDS, 1),
+                AIRFLOW_DIRECTION: enumeration(AIRFLOW_DIRECTIONS, 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.fanControl.featureMap.airflowDirection).to.equal(true);
+            expect(endpoint.state.fanControl.airflowDirection).to.equal(FanControl.AirflowDirection.Forward);
+            expect(
+                await clientFanControlWrite(mounted, { airflowDirection: FanControl.AirflowDirection.Reverse }),
+            ).to.equal(undefined);
+            expect(await stateValue(mounted, 'AIRFLOW_DIRECTION')).to.equal(1);
+        });
+
+        it('writes a controller RockSetting to the SWING of an air conditioner and shows SWING changes', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                SPEED: enumeration(FAN_SPEEDS, 1),
+                SWING: enumeration(['HORIZONTAL', 'STATIONARY'], 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(await clientFanControlWrite(mounted, { rockSetting: { rockLeftRight: true } })).to.equal(undefined);
+            expect(await stateValue(mounted, 'SWING')).to.equal(0);
+            await mounted.adapter.pushValue('SWING', 1);
+            expect(endpoint.state.fanControl.rockSetting.rockLeftRight).to.equal(false);
+        });
+
+        it('refuses a controller fan speed for a swing-only air conditioner', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                SWING: enumeration(['HORIZONTAL', 'STATIONARY'], 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(await clientFanControlWrite(mounted, { percentSetting: 50 })).to.equal(Status.InvalidInState);
+            expect(endpoint.state.fanControl.percentSetting).to.equal(100);
+        });
+
+        it('refuses a controller fan Off on an air conditioner and reports PercentCurrent 0 while it is off', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: { type: 'number', val: 24, min: 16, max: 32, unit: '°C' },
+                POWER: bool(true),
+                SPEED: enumeration(FAN_SPEEDS, 1),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(await clientFanControlWrite(mounted, { fanMode: FanControl.FanMode.Off })).to.equal(
+                Status.InvalidInState,
+            );
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(100);
+            await mounted.adapter.pushValue('POWER', false);
+            expect(endpoint.state.fanControl.fanMode).to.equal(FanControl.FanMode.High);
+            expect(endpoint.state.fanControl.percentCurrent).to.equal(0);
+        });
+    });
+
+    describe('Thermostat SystemMode', () => {
+        const SETPOINT: StateSpec = { type: 'number', val: 21, min: 5, max: 30, unit: '°C' };
+
+        function systemModeOf(mounted: Mounted): Thermostat.SystemMode {
+            const [endpoint] = endpointsOf(mounted);
+            return endpoint.stateOf(endpoint.behaviors.supported.thermostat).systemMode;
+        }
+
+        it('reports the MODE OFF of a thermostat as SystemMode Off, at start and on a change', async () => {
+            const mounted = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                MODE: enumeration(['HEAT', 'COOL', 'OFF'], 2),
+            });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+            await mounted.adapter.pushValue('MODE', 0);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Heat);
+            await mounted.adapter.pushValue('MODE', 2);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+        });
+
+        it('reports a thermostat with POWER and without MODE as heating again when POWER turns on', async () => {
+            const mounted = await mount(Types.thermostat, { SET: SETPOINT, POWER: bool(false) });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+            await mounted.adapter.pushValue('POWER', true);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Heat);
+            await mounted.adapter.pushValue('POWER', false);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+        });
+
+        it('refuses a SystemMode the thermostat cannot run with CONSTRAINT_ERROR', async () => {
+            const mounted = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                MODE: enumeration(['HEAT', 'COOL'], 0),
+            });
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Off)).to.equal(Status.ConstraintError);
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.FanOnly)).to.equal(
+                Status.ConstraintError,
+            );
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Dry)).to.equal(Status.ConstraintError);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Heat);
+            expect(await stateValue(mounted, 'MODE')).to.equal(0);
+        });
+
+        it('takes Off from a thermostat with POWER and FanOnly from one whose MODE lists it', async () => {
+            const mounted = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                POWER: bool(true),
+                MODE: enumeration(['HEAT', 'FAN_ONLY'], 0),
+            });
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.FanOnly)).to.equal(undefined);
+            expect(await stateValue(mounted, 'MODE')).to.equal(1);
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Off)).to.equal(undefined);
+            expect(await stateValue(mounted, 'POWER')).to.equal(false);
+        });
+
+        it('reports the MODE ECO of an air conditioner as SystemMode Auto', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_HEATING: SETPOINT,
+                SET_COOLING: { ...SETPOINT, val: 24 },
+                POWER: bool(true),
+                MODE: enumeration(['AUTO', 'COOL', 'HEAT', 'ECO'], 1),
+            });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Cool);
+            await mounted.adapter.pushValue('MODE', 3);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Auto);
+        });
+
+        it('refuses Dry from an air conditioner whose MODE does not list it', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: SETPOINT,
+                MODE: enumeration(['COOL', 'OFF'], 0),
+            });
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Dry)).to.equal(Status.ConstraintError);
+            expect(await clientSystemModeWrite(mounted, Thermostat.SystemMode.Off)).to.equal(undefined);
+            expect(await stateValue(mounted, 'MODE')).to.equal(1);
+        });
+
+        it('keeps the SystemMode of a thermostat when POWER becomes unknown', async () => {
+            const mounted = await mount(Types.thermostat, { SET: SETPOINT, POWER: bool(true) });
+            await mounted.adapter.pushValue('POWER', null);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Heat);
+        });
+
+        it('reports an air conditioner with POWER and without MODE as Off while off and cooling again when on', async () => {
+            const mounted = await mount(Types.airCondition, { SET_COOLING: SETPOINT, POWER: bool(false) });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+            await mounted.adapter.pushValue('POWER', true);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Cool);
+            await mounted.adapter.pushValue('POWER', null);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Cool);
+            await mounted.adapter.pushValue('POWER', false);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+        });
+
+        it('reports the MODE OFF of an air conditioner without POWER as Off also after a change', async () => {
+            const mounted = await mount(Types.airCondition, {
+                SET_COOLING: SETPOINT,
+                MODE: enumeration(['COOL', 'OFF'], 0),
+            });
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Cool);
+            await mounted.adapter.pushValue('MODE', 1);
+            expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+        });
+
+        it('reports the MODE of a thermostat or air conditioner again when POWER turns on', async () => {
+            const thermostat = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                POWER: bool(true),
+                MODE: enumeration(['HEAT', 'COOL'], 1),
+            });
+            const airCondition = await mount(Types.airCondition, {
+                SET_HEATING: SETPOINT,
+                SET_COOLING: SETPOINT,
+                POWER: bool(true),
+                MODE: enumeration(['COOL', 'HEAT'], 1),
+            });
+            expect(systemModeOf(airCondition)).to.equal(Thermostat.SystemMode.Heat);
+            for (const mounted of [thermostat, airCondition]) {
+                const before = systemModeOf(mounted);
+                await mounted.adapter.pushValue('POWER', false);
+                expect(systemModeOf(mounted)).to.equal(Thermostat.SystemMode.Off);
+                await mounted.adapter.pushValue('POWER', true);
+                expect(systemModeOf(mounted)).to.equal(before);
+            }
+            expect(systemModeOf(thermostat)).to.equal(Thermostat.SystemMode.Cool);
+        });
+
+        it('falls back to the mode the device is built for, else to the other one, when POWER turns on', async () => {
+            const both = await mount(Types.airCondition, {
+                SET_HEATING: SETPOINT,
+                SET_COOLING: SETPOINT,
+                POWER: bool(false),
+            });
+            const heatOnly = await mount(Types.airCondition, { SET_HEATING: SETPOINT, POWER: bool(false) });
+            await both.adapter.pushValue('POWER', true);
+            await heatOnly.adapter.pushValue('POWER', true);
+            expect(systemModeOf(both)).to.equal(Thermostat.SystemMode.Cool);
+            expect(systemModeOf(heatOnly)).to.equal(Thermostat.SystemMode.Heat);
+        });
+
+        it('keeps the SystemMode for a MODE without a Matter mode', async () => {
+            const thermostat = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                MODE: enumeration(['HEAT', 'COOL', 'BOOST'], 1),
+            });
+            const airCondition = await mount(Types.airCondition, {
+                SET_COOLING: SETPOINT,
+                MODE: enumeration(['COOL', 'ECO'], 0),
+            });
+            await thermostat.adapter.pushValue('MODE', 2);
+            await airCondition.adapter.pushValue('MODE', 1);
+            expect(systemModeOf(thermostat)).to.equal(Thermostat.SystemMode.Cool);
+            expect(systemModeOf(airCondition)).to.equal(Thermostat.SystemMode.Cool);
+        });
+
+        it('writes Off to MODE of a thermostat without POWER, and only POWER for one whose MODE lacks OFF', async () => {
+            const modeOff = await mount(Types.thermostat, { SET: SETPOINT, MODE: enumeration(['HEAT', 'OFF'], 0) });
+            const powerOnly = await mount(Types.thermostat, {
+                SET: SETPOINT,
+                POWER: bool(true),
+                MODE: enumeration(['HEAT', 'COOL'], 0),
+            });
+            expect(await clientSystemModeWrite(modeOff, Thermostat.SystemMode.Off)).to.equal(undefined);
+            expect(await stateValue(modeOff, 'MODE')).to.equal(1);
+            expect(await clientSystemModeWrite(powerOnly, Thermostat.SystemMode.Off)).to.equal(undefined);
+            expect(await stateValue(powerOnly, 'POWER')).to.equal(false);
+            expect(await stateValue(powerOnly, 'MODE')).to.equal(0);
+        });
+
+        it('crops a shared SET outside the limits also as the cooling setpoint', async () => {
+            const mounted = await mount(Types.thermostat, { SET: SETPOINT, MODE: enumeration(['HEAT', 'COOL'], 1) });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('SET', 35);
+            expect(endpoint.stateOf(endpoint.behaviors.supported.thermostat).occupiedCoolingSetpoint).to.equal(3000);
+        });
+
+        it('crops a SET outside the setpoint limits and keeps the setpoint when SET holds no number', async () => {
+            const mounted = await mount(Types.thermostat, { SET: SETPOINT });
+            const [endpoint] = endpointsOf(mounted);
+            const setpoint = (): number =>
+                endpoint.stateOf(endpoint.behaviors.supported.thermostat).occupiedHeatingSetpoint;
+            expect(setpoint()).to.equal(2100);
+            await mounted.adapter.pushValue('SET', 35);
+            expect(setpoint()).to.equal(3000);
+            await mounted.adapter.pushValue('SET', null);
+            expect(setpoint()).to.equal(3000);
+        });
+
+        it('crops a SET_COOLING outside the limits and keeps the setpoint when it holds no number', async () => {
+            const mounted = await mount(Types.airCondition, { SET_COOLING: SETPOINT, POWER: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            const setpoint = (): number =>
+                endpoint.stateOf(endpoint.behaviors.supported.thermostat).occupiedCoolingSetpoint;
+            await mounted.adapter.pushValue('SET_COOLING', 2);
+            expect(setpoint()).to.equal(500);
+            await mounted.adapter.pushValue('SET_COOLING', 24);
+            await mounted.adapter.pushValue('SET_COOLING', null);
+            expect(setpoint()).to.equal(2400);
+        });
+    });
+
+    describe('BlindsToMatter', () => {
+        const { Feature, MovementStatus } = WindowCovering;
+        const LiftCovering = EventedWindowCoveringServer.with(Feature.Lift, Feature.PositionAwareLift);
+        const ButtonCovering = EventedWindowCoveringServer.with(Feature.Lift, Feature.Tilt, Feature.PositionAwareTilt);
+        const NOT_MOVING = { global: MovementStatus.Stopped, lift: MovementStatus.Stopped };
+
+        /** Sends a command as a remote client and waits until the converter handled it. */
+        async function command(
+            mounted: Mounted,
+            send: (agent: ReturnType<Endpoint['agentFor']>) => unknown,
+        ): Promise<void> {
+            const [endpoint] = endpointsOf(mounted);
+            await remoteWriteContext(mounted.node, true).act(context => send(endpoint.agentFor(context)));
+            await settle();
+        }
+
+        async function goToLift(mounted: Mounted, liftPercent100thsValue: number): Promise<void> {
+            await command(mounted, agent => agent.get(LiftCovering).goToLiftPercentage({ liftPercent100thsValue }));
+        }
+
+        it('reports a lift movement until ACTUAL reaches the target', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 2500);
+            expect(await stateValue(mounted, 'SET')).to.equal(75);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(7000);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Opening);
+
+            await mounted.adapter.pushValue('SET', 75);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(7000);
+            await mounted.adapter.pushValue('ACTUAL', 50);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Opening);
+            await mounted.adapter.pushValue('ACTUAL', 75);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(2500);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('starts as not moving when SET and ACTUAL differ', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(74), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(7000);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(7000);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('ends a movement when ACTUAL stops within 1 % of the target, also without a SET ack', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 2550);
+            expect(await stateValue(mounted, 'SET')).to.equal(74);
+            await mounted.adapter.pushValue('ACTUAL', 74);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(2600);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('ends a movement whose ACTUAL stops changing before the target', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 0);
+            await mounted.adapter.pushValue('ACTUAL', 96);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Opening);
+            await mounted.adapter.fireAllTimers();
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(400);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('reports no movement for UpOrOpen of a blind that is already open', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(100), ACTUAL: percent(100) });
+            const [endpoint] = endpointsOf(mounted);
+            await command(mounted, agent => agent.get(LiftCovering).upOrOpen());
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('follows a blind moved by hand without reporting a movement', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('ACTUAL', 60);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(4000);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(4000);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('ends a tilt movement when TILT_ACTUAL reaches the target', async () => {
+            const mounted = await mount(Types.blindButtons, {
+                OPEN: bool(false),
+                CLOSE: bool(false),
+                TILT_SET: percent(30),
+                TILT_ACTUAL: percent(30),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await command(mounted, agent =>
+                agent.get(ButtonCovering).goToTiltPercentage({ tiltPercent100thsValue: 2500 }),
+            );
+            expect(await stateValue(mounted, 'TILT_SET')).to.equal(75);
+            expect(endpoint.state.windowCovering.operationalStatus.tilt).to.equal(MovementStatus.Opening);
+            await mounted.adapter.pushValue('TILT_ACTUAL', 75);
+            expect(endpoint.state.windowCovering.operationalStatus.tilt).to.equal(MovementStatus.Stopped);
+        });
+
+        it('reports the movement of a button blind from DIRECTION_ENUM', async () => {
+            const mounted = await mount(Types.blindButtons, {
+                OPEN: bool(false),
+                CLOSE: bool(false),
+                STOP: bool(false),
+                TILT_SET: percent(30),
+                DIRECTION_ENUM: enumeration(['None', 'Up/Open', 'Down/Close', 'Unknown'], 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await command(mounted, agent => agent.get(ButtonCovering).downOrClose());
+            expect(await stateValue(mounted, 'CLOSE')).to.equal(true);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Closing);
+            await mounted.adapter.pushValue('DIRECTION_ENUM', 2);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Closing);
+            await mounted.adapter.pushValue('DIRECTION_ENUM', 0);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Stopped);
+        });
+
+        it('keeps a blind moving while WORKING is true and ends the movement when it goes false', async () => {
+            const mounted = await mount(Types.blind, {
+                SET: percent(30),
+                ACTUAL: percent(30),
+                WORKING: bool(false),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 0);
+            await mounted.adapter.pushValue('WORKING', true);
+            await mounted.adapter.pushValue('ACTUAL', 90);
+            await mounted.adapter.fireAllTimers();
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Opening);
+            await mounted.adapter.pushValue('WORKING', false);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(1000);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('takes each DIRECTION_ENUM report with its own value while a SET write is pending', async () => {
+            const mounted = await mount(Types.blind, {
+                SET: percent(30),
+                ACTUAL: percent(30),
+                DIRECTION_ENUM: enumeration(['None', 'Up/Open', 'Down/Close', 'Unknown'], 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            let release = (): void => {};
+            mounted.adapter.heldWrites = new Promise(resolve => (release = resolve));
+            await goToLift(mounted, 2500);
+            const reports = [
+                mounted.adapter.pushValue('DIRECTION_ENUM', 1),
+                mounted.adapter.pushValue('DIRECTION_ENUM', 0),
+            ];
+            release();
+            await Promise.all(reports);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('shows an unknown SET of a blind without ACTUAL as an unknown position', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('SET', null);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(null);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(null);
+            await mounted.adapter.pushValue('SET', 30);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(7000);
+        });
+
+        it('reports no movement when the SET write fails', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            mounted.adapter.failWrites = true;
+            await goToLift(mounted, 2500);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(7000);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(7000);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('reports the movement of a blind with SET and ACTUAL from DIRECTION_ENUM', async () => {
+            const mounted = await mount(Types.blind, {
+                SET: percent(30),
+                ACTUAL: percent(30),
+                DIRECTION_ENUM: enumeration(['none', 'up/open', 'down/close', 'unknown'], 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 2500);
+            await mounted.adapter.pushValue('DIRECTION_ENUM', 1);
+            await mounted.adapter.pushValue('ACTUAL', 74);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Opening);
+            await mounted.adapter.pushValue('DIRECTION_ENUM', 0);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(2600);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('keeps reporting a movement while DIRECTION_ENUM does, also when ACTUAL is at the target', async () => {
+            const mounted = await mount(Types.blind, {
+                SET: percent(30),
+                ACTUAL: percent(30),
+                DIRECTION_ENUM: enumeration(['None', 'Up/Open', 'Down/Close', 'Unknown'], 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 2500);
+            await mounted.adapter.pushValue('DIRECTION_ENUM', 1);
+            await mounted.adapter.pushValue('ACTUAL', 75);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Opening);
+        });
+
+        it('reads DIRECTION_ENUM labels such as UP and DOWN', async () => {
+            const mounted = await mount(Types.blindButtons, {
+                OPEN: bool(false),
+                CLOSE: bool(false),
+                TILT_SET: percent(30),
+                DIRECTION_ENUM: enumeration(['STOP', 'UP', 'DOWN'], 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('DIRECTION_ENUM', 2);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Closing);
+        });
+
+        it('reports no movement for a repeated SET after a start with SET and ACTUAL apart', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(74), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('SET', 74);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('ends the movement of every axis on StopMotion, also when one stop write fails', async () => {
+            const mounted = await mount(Types.blindButtons, {
+                OPEN: bool(false),
+                CLOSE: bool(false),
+                STOP: bool(false),
+                TILT_SET: percent(30),
+                TILT_ACTUAL: percent(30),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await command(mounted, agent =>
+                agent.get(ButtonCovering).goToTiltPercentage({ tiltPercent100thsValue: 2500 }),
+            );
+            expect(endpoint.state.windowCovering.operationalStatus.tilt).to.equal(MovementStatus.Opening);
+            mounted.adapter.failWrites = true;
+            await command(mounted, agent => agent.get(ButtonCovering).stopMotion());
+            expect(endpoint.state.windowCovering.operationalStatus.tilt).to.equal(MovementStatus.Stopped);
+            expect(endpoint.state.windowCovering.targetPositionTiltPercent100ths).to.equal(7000);
+        });
+
+        it('lets no replaced watchdog end a movement that a queued position change restarted', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 0);
+            const position = mounted.adapter.pushValue('ACTUAL', 50);
+            await mounted.adapter.fireAllTimers();
+            await position;
+            await settle();
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Opening);
+        });
+
+        it('leaves OperationalStatus to the converter when the target changes otherwise', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await endpoint.setStateOf(LiftCovering, { targetPositionLiftPercent100ths: 2000 });
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('reads DIRECTION_ENUM without listed values by its number', async () => {
+            const mounted = await mount(Types.blindButtons, {
+                OPEN: bool(false),
+                CLOSE: bool(false),
+                TILT_SET: percent(30),
+                DIRECTION_ENUM: num(0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('DIRECTION_ENUM', 2);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Closing);
+        });
+
+        it('reports no movement for a repeated SET or the ack of its own SET write', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await mounted.adapter.pushValue('ACTUAL', 60);
+            await mounted.adapter.pushValue('SET', 30);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+            await goToLift(mounted, 2550);
+            await mounted.adapter.pushValue('ACTUAL', 75);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(2500);
+            await mounted.adapter.pushValue('SET', 74);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('reports no movement for UpOrOpen of an open blind without ACTUAL', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(100) });
+            const [endpoint] = endpointsOf(mounted);
+            await command(mounted, agent => agent.get(LiftCovering).upOrOpen());
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('keeps CurrentPositionLiftPercentage in step with the position', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercentage).to.equal(70);
+            await mounted.adapter.pushValue('ACTUAL', 55);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercentage).to.equal(45);
+        });
+
+        it('presses CLOSE for UpOrOpen when a client set the motor reversed', async () => {
+            const mounted = await mount(Types.blindButtons, {
+                OPEN: bool(false),
+                CLOSE: bool(false),
+                TILT_SET: percent(30),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await remoteWriteContext(mounted.node).act(context => {
+                endpoint.agentFor(context).get(ButtonCovering).state.mode = { motorDirectionReversed: true };
+            });
+            await command(mounted, agent => agent.get(ButtonCovering).upOrOpen());
+            expect(await stateValue(mounted, 'CLOSE')).to.equal(true);
+            expect(await stateValue(mounted, 'OPEN')).to.equal(false);
+        });
+
+        it('takes SET as the position of a blind without ACTUAL, also without a SET ack', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 2500);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(2500);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('writes the ACTUAL level to SET on StopMotion of a blind without STOP', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 2500);
+            await mounted.adapter.pushValue('ACTUAL', 50);
+            await command(mounted, agent => agent.get(LiftCovering).stopMotion());
+            expect(await stateValue(mounted, 'SET')).to.equal(50);
+            expect(endpoint.state.windowCovering.targetPositionLiftPercent100ths).to.equal(5000);
+        });
+
+        it('reads a null ACTUAL as unknown and leaves SET alone on StopMotion', async () => {
+            const mounted = await mount(Types.blind, { SET: percent(30), ACTUAL: percent(30) });
+            const [endpoint] = endpointsOf(mounted);
+            await goToLift(mounted, 2500);
+            await mounted.adapter.pushValue('ACTUAL', null);
+            if (!(mounted.device instanceof Blind)) {
+                throw new Error('a blind is expected');
+            }
+            expect(mounted.device.getLevelActual()).to.equal(null);
+            await command(mounted, agent => agent.get(LiftCovering).stopMotion());
+            expect(await stateValue(mounted, 'SET')).to.equal(75);
+            expect(endpoint.state.windowCovering.currentPositionLiftPercent100ths).to.equal(null);
+            expect(endpoint.state.windowCovering.operationalStatus).to.include(NOT_MOVING);
+        });
+
+        it('presses OPEN for a lift without level and reports no movement it cannot follow', async () => {
+            const mounted = await mount(Types.blindButtons, {
+                OPEN: bool(false),
+                CLOSE: bool(false),
+                STOP: bool(false),
+                TILT_SET: percent(30),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await command(mounted, agent => agent.get(ButtonCovering).upOrOpen());
+            expect(await stateValue(mounted, 'OPEN')).to.equal(true);
+            expect(endpoint.state.windowCovering.operationalStatus.lift).to.equal(MovementStatus.Stopped);
+        });
+
+        it('presses only the lift STOP on StopMotion when the tilt has no stop button', async () => {
+            const mounted = await mount(Types.blindButtons, {
+                OPEN: bool(false),
+                CLOSE: bool(false),
+                STOP: bool(false),
+                TILT_SET: percent(30),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            await command(mounted, agent => agent.get(ButtonCovering).stopMotion());
+            expect(await stateValue(mounted, 'STOP')).to.equal(true);
+            expect(await stateValue(mounted, 'TILT_SET')).to.equal(30);
         });
     });
 
@@ -919,6 +2038,18 @@ describe('to-matter converters for type-detector v6 device types', function () {
             expect(Math.max(...labels.map((label: string) => label.length))).to.be.at.most(64);
         });
 
+        it('crops a mode name to 64 UTF-8 bytes, not 64 characters', async () => {
+            const shared = 'Ü'.repeat(32);
+            const mounted = await mount(Types.vacuumCleaner, {
+                POWER: bool(false),
+                MODE: enumeration([`${shared}A`, `${shared}B`], 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            const labels = endpoint.state.rvcCleanMode.supportedModes.map((mode: any) => mode.label);
+            expect(new Set(labels).size, 'Matter rejects a duplicate label').to.equal(2);
+            expect(Math.max(...labels.map((label: string) => Bytes.utf8Length(label)))).to.be.at.most(64);
+        });
+
         it('caps the advertised modes at the 255 the cluster holds', async () => {
             const mounted = await mount(Types.vacuumCleaner, {
                 POWER: bool(false),
@@ -975,7 +2106,7 @@ describe('to-matter converters for type-detector v6 device types', function () {
             );
         });
 
-        it('crops a mode name to the 64 characters a Matter label holds', async () => {
+        it('crops a mode name to the 64 bytes a Matter label holds', async () => {
             const long = 'M'.repeat(80);
             const mounted = await mount(Types.vacuumCleaner, {
                 POWER: bool(false),
@@ -1029,6 +2160,25 @@ describe('to-matter converters for type-detector v6 device types', function () {
             const [endpoint] = endpointsOf(mounted);
             await invoke(endpoint, 'rvcCleanMode', 'changeToMode', { newMode: 4 });
             expect(mounted.device.getPropertyValue(PropertyType.Mode)).to.equal('EXPRESS');
+        });
+
+        it('declares DirectModeChange on both mode clusters, which matches taking mode changes while cleaning', async () => {
+            const mounted = await mount(Types.vacuumCleaner, {
+                POWER: bool(true),
+                RUN_MODE: enumeration(VACUUM_RUN_MODES, 1),
+                MODE: enumeration(VACUUM_MODES, 0),
+            });
+            const [endpoint] = endpointsOf(mounted);
+            expect(endpoint.state.rvcRunMode.currentMode).to.equal(1);
+            expect(endpoint.state.rvcRunMode.featureMap.directModeChange).to.equal(true);
+            expect(endpoint.state.rvcCleanMode.featureMap.directModeChange).to.equal(true);
+
+            const clean = await invoke(endpoint, 'rvcCleanMode', 'changeToMode', { newMode: 2 });
+            expect(clean.status).to.equal(ModeBase.ModeChangeStatus.Success);
+            expect(mounted.device.getPropertyValue(PropertyType.Mode)).to.equal('QUIET');
+            const run = await invoke(endpoint, 'rvcRunMode', 'changeToMode', { newMode: 2 });
+            expect(run.status).to.equal(ModeBase.ModeChangeStatus.Success);
+            expect(mounted.device.getPropertyValue(PropertyType.RunMode)).to.equal('MAPPING');
         });
 
         it('turns pause, resume and go home into the ioBroker button states', async () => {
@@ -1369,6 +2519,18 @@ describe('to-matter converters for type-detector v6 device types', function () {
             const mounted = await mount(Types.airQuality, { AQI: enumeration(AQI_LEVELS, 2), HUMIDITY: percent(null) });
             const humidity = endpointWith(mounted, 'relativeHumidityMeasurement');
             expect(humidity.state.relativeHumidityMeasurement.measuredValue).to.equal(null);
+        });
+
+        it('reads MODE labels of a thermostat in lower case as the known modes', async () => {
+            const mounted = await mount(Types.thermostat, {
+                SET: { type: 'number', val: 21, min: 5, max: 30, unit: '°C' },
+                MODE: enumeration(['heat', 'cool', 'off'], 1),
+            });
+            const thermostat = endpointWith(mounted, 'thermostat');
+            expect(thermostat.state.thermostat.systemMode).to.equal(Thermostat.SystemMode.Cool);
+            expect(thermostat.state.thermostat.controlSequenceOfOperation).to.equal(
+                Thermostat.ControlSequenceOfOperation.CoolingAndHeating,
+            );
         });
 
         for (const [type, setpoint] of [

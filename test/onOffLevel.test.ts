@@ -530,6 +530,214 @@ describe('OnOffLevelMapping (bridge: ioBroker states to Matter OnOff and Current
             expect(ioBroker.writes).to.deep.equal([]);
         });
 
+        it('turns the device off once ioBroker reports the minimum after a level command that turns it off there', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['level 1']);
+            await mapping.ioBrokerLevelChanged(30);
+            expect(endpoint.onOff).to.equal(true);
+            await mapping.ioBrokerLevelChanged(1);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'power false']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('turns the device off once ioBroker reports a level that reads as the minimum in Matter', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            await mapping.ioBrokerLevelChanged(1.18);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'power false']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('turns the device off at once when ioBroker reported a level that reads as the minimum in Matter', async () => {
+            const { mapping, ioBroker } = mappingFor({ power: true, level: 1.18 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['power false']);
+        });
+
+        it('device without power: the minimum report of such a level command sets level 0', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ level: 50 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            await mapping.ioBrokerLevelChanged(1);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'level 0']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('keeps the device on at the minimum after a level command that does not turn it off', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN);
+            await mapping.ioBrokerLevelChanged(1);
+            expect(ioBroker.writes).to.deep.equal(['level 1']);
+            expect(endpoint.onOff).to.equal(true);
+        });
+
+        it('drops the pending off for a Matter OnOff change, an ioBroker power change or another level command', async () => {
+            const drops: Array<[name: string, drop: (mapping: OnOffLevelMapping) => Promise<void>]> = [
+                ['Matter On', mapping => mapping.matterOnOffChanged(true)],
+                [
+                    'ioBroker power change',
+                    async mapping => {
+                        await mapping.ioBrokerPowerChanged(false);
+                        await mapping.ioBrokerPowerChanged(true);
+                    },
+                ],
+                ['level command', mapping => mapping.matterLevelControlled(LightingLevel.MIN)],
+            ];
+            for (const [name, drop] of drops) {
+                const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+                await mapping.initialize();
+                await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+                await drop(mapping);
+                await mapping.ioBrokerLevelChanged(1);
+                expect(ioBroker.writes, name).to.not.include('power false');
+                expect(endpoint.onOff, name).to.equal(true);
+            }
+        });
+
+        it('keeps the pending off for an ioBroker power report that repeats the value', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            await mapping.ioBrokerPowerChanged(true);
+            await mapping.ioBrokerLevelChanged(1);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'power false']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('keeps the pending off while the device still rises from an earlier level command', async () => {
+            const { mapping, endpoint } = mappingFor({ power: true, level: 5 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(200);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            await mapping.ioBrokerLevelChanged(10);
+            await mapping.ioBrokerLevelChanged(1);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('turns the device off at once when ioBroker is already at the minimum the command turns it off at', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 1 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['power false']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('turns the device off at once when ioBroker reported the minimum before the command', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+            await mapping.initialize();
+            await mapping.ioBrokerLevelChanged(1);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['power false']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('a repeated level command that turns off at the minimum waits for the ioBroker report', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'level 1']);
+            expect(endpoint.onOff).to.equal(true);
+            await mapping.ioBrokerLevelChanged(1);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('a level command that turns off at the minimum waits while a higher level write is not confirmed', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 1 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(200);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['level 79', 'level 1']);
+            expect(endpoint.onOff).to.equal(true);
+            await mapping.ioBrokerLevelChanged(1);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('repeated level commands that turn off at the minimum wait while a higher level write is not confirmed', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 1 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(200);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['level 79', 'level 1', 'level 1']);
+            expect(endpoint.onOff).to.equal(true);
+            await mapping.ioBrokerLevelChanged(1);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('a level command that turns off at the minimum turns off at once after ioBroker confirmed the earlier level', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN);
+            await mapping.ioBrokerLevelChanged(1);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'power false']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('a level command that turns off at the minimum waits while the level of an On is not confirmed', async () => {
+            const { mapping, ioBroker } = mappingFor({ level: 1 });
+            await mapping.initialize();
+            await mapping.ioBrokerLevelChanged(0);
+            await mapping.matterOnOffChanged(true);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'level 1']);
+            await mapping.ioBrokerLevelChanged(1);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'level 1', 'level 0']);
+        });
+
+        it('a level command that turns off at the minimum turns off at once after a write of the level ioBroker reported', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, level: 50 });
+            await mapping.initialize();
+            await mapping.ioBrokerLevelChanged(1);
+            await mapping.matterLevelControlled(LightingLevel.MIN);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['level 1', 'power false']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('a level command that turns off at the minimum after an Off that followed an unconfirmed level writes nothing', async () => {
+            const { mapping, ioBroker } = mappingFor({ level: 50 });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(200);
+            await mapping.matterOnOffChanged(false);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['level 79', 'level 0']);
+        });
+
+        it('a level command that turns off at the minimum after an Off that wrote level 0 writes nothing', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ level: 50 });
+            await mapping.initialize();
+            await mapping.matterOnOffChanged(false);
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['level 0']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
+        it('a level command after one that turns off at the minimum at once is written after the off', async () => {
+            const { mapping, ioBroker } = mappingFor({ power: true, level: 1 });
+            await mapping.initialize();
+            const transitionWritten = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
+            await Promise.all([
+                mapping.matterLevelControlled(LightingLevel.MIN, transitionWritten, true),
+                mapping.matterLevelControlled(200),
+            ]);
+            expect(ioBroker.writes).to.deep.equal(['power false', 'level 79']);
+        });
+
+        it('device without level: a level command that turns off at the minimum turns it off at once', async () => {
+            const { mapping, ioBroker, endpoint } = mappingFor({ power: true, hasLevel: false });
+            await mapping.initialize();
+            await mapping.matterLevelControlled(LightingLevel.MIN, undefined, true);
+            expect(ioBroker.writes).to.deep.equal(['power false']);
+            expect(endpoint.onOff).to.equal(false);
+        });
+
         it('device without level ignores level commands', async () => {
             const { mapping, ioBroker } = mappingFor({ power: true, hasLevel: false });
             await mapping.initialize();

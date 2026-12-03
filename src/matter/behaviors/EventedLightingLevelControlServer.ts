@@ -13,6 +13,21 @@ export class EventedLightingLevelControlServer extends DimmableLightRequirements
         return transitions;
     }
 
+    /**
+     * matter.js turns OnOff off at the commit of a "with on/off" command that ends at MinLevel (Level Control 1.6.7.6),
+     * but the level reaches the ioBroker device only after that commit. The command is marked instead, and
+     * `OnOffLevelMapping` turns the device off once it reports MinLevel.
+     */
+    override transition(
+        targetLevel?: number,
+        changePerS?: number | null | ((currentLevel: number) => number),
+        withOnOff = false,
+        options: LevelControl.Options = {},
+    ): MaybePromise {
+        this.internal.offAtMinLevel = withOnOff && targetLevel !== undefined && targetLevel <= this.minLevel;
+        return super.transition(targetLevel, changePerS, withOnOff, options);
+    }
+
     override moveToLevelLogic(
         level: number,
         transitionTime: number | null,
@@ -50,12 +65,14 @@ export class EventedLightingLevelControlServer extends DimmableLightRequirements
     }
 
     #setLevel(level: number): void {
-        const transitionTime = this.internal.currentTransitionTime;
+        const { currentTransitionTime: transitionTime, offAtMinLevel } = this.internal;
         this.internal.currentTransitionTime = undefined;
         if (transitionTime == undefined || transitionTime === 0) {
             this.state.currentLevel = level;
         }
-        this.endpoint.act(agent => agent.get(IoBrokerEvents).events.dimmerLevelControlled.emit(level, transitionTime));
+        this.endpoint.act(agent =>
+            agent.get(IoBrokerEvents).events.dimmerLevelControlled.emit(level, transitionTime, offAtMinLevel),
+        );
     }
 }
 
@@ -63,5 +80,6 @@ export class EventedLightingLevelControlServer extends DimmableLightRequirements
 export namespace EventedLightingLevelControlServer {
     export class Internal extends DimmableLightRequirements.LevelControlServer.Internal {
         currentTransitionTime?: number | null;
+        offAtMinLevel = false;
     }
 }

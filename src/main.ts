@@ -1083,9 +1083,8 @@ export class MatterAdapter extends Adapter {
 
         if (addedDevices > 0) {
             const port =
-                (assignedPort ?? (this.config as MatterAdapterConfig).defaultBridge === options.uuid)
-                    ? 5540
-                    : this.#nextPortNumber++;
+                assignedPort ??
+                ((this.config as MatterAdapterConfig).defaultBridge === options.uuid ? 5540 : this.#nextPortNumber++);
             return {
                 parameters: {
                     port,

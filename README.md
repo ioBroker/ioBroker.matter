@@ -211,6 +211,8 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Matter levels are converted the same way for lights, speakers and pumps. Fixed Matter level 1 becoming 0 % (which turned dimmers off) and pump levels reported at the wrong scale
 * (@Apollon77) Ensure power (or mute) and level of lights, speakers and pumps work together in both directions: level 0 turns the device off, switching on restores the last level, and a speaker volume of 0 mutes
 * (@Apollon77) Fixed bridged lights staying on when a level command with on/off dims them to the minimum level
+* (@Apollon77) Fixed the device details of a controller device labelling the battery level as "Battery Voltage"; voltage and level are now shown separately
+* (@Apollon77) Fixed untranslated texts in the Device Manager and the network graph, and the translation of "Close"
 * (@Apollon77) RGB lights with a dimmer report the dimmer as Matter level. Fixed a hue light with dimmer 0 at start turning on at 1 %
 * (@Apollon77) Fixed hue and xy colour commands from controllers being written in Matter units, and wrong colours reported for RGBW lights with white
 * (@Apollon77) Fixed colour temperature commands from controllers for CIE (xy) lights

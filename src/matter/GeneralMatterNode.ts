@@ -1864,34 +1864,46 @@ export class GeneralMatterNode {
         this.#generation++;
         const slot = await this.#buildLock.obtainSlot();
         try {
-            if (!options?.keepConnectionState) {
-                await this.setDisconnected();
-            }
-        } finally {
-            // These writes reject once the states DB is going away during unload, and the caller then has no
-            // way back to this node - so releasing its subscriptions must not depend on them succeeding.
+            this.#cleanupUpdateObservers();
+            // Each device writes its connection state after closing its observers, so no late report undoes it
             try {
-                this.#cleanupUpdateObservers();
-                // The connection states are written above, or kept on purpose
-                await this.#clear({ keepConnectionState: true });
+                await this.#clear(options);
+            } finally {
+                // #clear() can reject while the states DB goes away during unload
+                if (!options?.keepConnectionState) {
+                    await this.#setNodeDisconnected();
+                }
                 // #clear() hands the next build an open registry; nothing builds again, so anything added later
                 // is undone at once
                 await this.#teardown.close();
-            } finally {
-                slot.close();
             }
+        } finally {
+            slot.close();
         }
     }
 
     /**
      * Writes the connection states of the node and of its devices as disconnected, as a disconnect does; all other
-     * states keep their values until the node reports again.
+     * states keep their values until the node reports again. Never throws: a failed write is logged and the other
+     * writes still happen.
      */
     async setDisconnected(): Promise<void> {
-        await this.adapter.setState(this.connectionStateId, false, true);
-        await this.adapter.setState(this.connectionStatusId, NodeConnectionState.Disconnected, true);
+        await this.#setNodeDisconnected();
         for (const device of this.#deviceMap.values()) {
             await device.setDisconnected();
+        }
+    }
+
+    async #setNodeDisconnected(): Promise<void> {
+        await this.#writeDisconnected(this.connectionStateId, false);
+        await this.#writeDisconnected(this.connectionStatusId, NodeConnectionState.Disconnected);
+    }
+
+    async #writeDisconnected(id: string, value: ioBroker.StateValue): Promise<void> {
+        try {
+            await this.adapter.setState(id, value, true);
+        } catch (error) {
+            this.adapter.log.warn(`Node ${this.logLabel}: Error setting connection state ${id}: ${error}`);
         }
     }
 

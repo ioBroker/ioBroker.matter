@@ -11,6 +11,7 @@ import {
     type SupportedStorageTypes,
 } from '@matter/main';
 import { FabricAuthority } from '@matter/main/protocol';
+import { PropertyType } from '../src/lib/devices/DeviceStateObject';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
 import type { MatterAdapter } from '../src/main';
 import { GeneralMatterNode } from '../src/matter/GeneralMatterNode';
@@ -115,6 +116,7 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
 
 async function withBridge(
     action: (adapter: MockControllerAdapter, node: GeneralMatterNode) => Promise<void>,
+    exposeClusterData = false,
 ): Promise<void> {
     const environment = await createMatterTestEnvironment('node-disconnected');
     const storage = environment.get(StorageService);
@@ -141,8 +143,8 @@ async function withBridge(
         await node.applyConfiguration(
             {
                 nodeId: NodeId(PEER_NODE_ID),
-                exposeMatterApplicationClusterData: false,
-                exposeMatterSystemClusterData: false,
+                exposeMatterApplicationClusterData: exposeClusterData,
+                exposeMatterSystemClusterData: exposeClusterData,
             },
             true,
         );
@@ -175,6 +177,59 @@ describe('controller node connection states on shutdown', function () {
             expect(adapter.states.get(lampConnection)?.val).to.equal(false);
             expect(adapter.states.get(lampPower)?.val).to.equal(powerBefore);
         });
+    });
+
+    it('still marks the devices disconnected when writing a connection state of the node fails', async () => {
+        await withBridge(async (adapter, node) => {
+            await adapter.setState(lampConnection, { val: true, ack: true });
+            const setState = adapter.setState.bind(adapter);
+            adapter.setState = async (id, state) => {
+                if (id === node.connectionStateId || id === node.connectionStatusId) {
+                    throw new Error('states DB gone');
+                }
+                await setState(id, state);
+            };
+
+            await node.setDisconnected();
+
+            expect(adapter.states.get(lampConnection)?.val).to.equal(false);
+        });
+    });
+
+    it('marks the node and its bridged devices disconnected when destroyed, and a late report does not undo it', async () => {
+        await withBridge(async (adapter, node) => {
+            await adapter.setState(node.connectionStateId, { val: true, ack: true });
+            await adapter.setState(lampConnection, { val: true, ack: true });
+            const lamp = [...node.devices.values()].find(device => device.connectionStateId.endsWith(lampConnection));
+            expect(lamp, 'lamp device').to.not.equal(undefined);
+
+            await node.destroy();
+            // The value is the Matter "reachable" attribute, which the mapping inverts into UNREACH
+            await lamp?.updateIoBrokerState(PropertyType.Unreachable, true);
+
+            expect(adapter.states.get(node.connectionStateId)?.val).to.equal(false);
+            expect(adapter.states.get(node.connectionStatusId)?.val).to.equal(NodeConnectionState.Disconnected);
+            expect(adapter.states.get(lampConnection)?.val).to.equal(false);
+        });
+    });
+
+    it('still marks the node disconnected when destroying fails to release its subscriptions', async () => {
+        const unsubscribe = SubscribeManager.unsubscribe.bind(SubscribeManager);
+        await withBridge(async (adapter, node) => {
+            await adapter.setState(node.connectionStateId, { val: true, ack: true });
+            SubscribeManager.unsubscribe = async () => {
+                throw new Error('states DB gone');
+            };
+            try {
+                let failure: unknown;
+                await node.destroy().catch(error => (failure = error));
+                expect(failure, 'destroy failure').to.be.instanceOf(Error);
+            } finally {
+                SubscribeManager.unsubscribe = unsubscribe;
+            }
+
+            expect(adapter.states.get(node.connectionStateId)?.val).to.equal(false);
+        }, true);
     });
 
     it('leaves the connection states as they are when destroyed with keepConnectionState', async () => {

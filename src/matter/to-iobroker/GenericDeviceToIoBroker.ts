@@ -612,7 +612,8 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
                 this.#adapter.log.error(`Error updating property ${property} with value ${value}: ${e}`);
             }
 
-            if (property === PropertyType.Unreachable && this.#hasBridgedReachabilityAttribute) {
+            // A report still running when destroy() writes the connection state must not undo that write
+            if (property === PropertyType.Unreachable && this.#hasBridgedReachabilityAttribute && !this.#destroyed) {
                 await this.#adapter.setState(this.#connectionStateId, { val: !value, ack: true });
             }
         }
@@ -988,6 +989,9 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
     }
 
     /**
+     * Ends this device. Unless keepConnectionState is set, its connection state is written after its observers are
+     * closed, so a report that arrives later does not undo it.
+     *
      * @param options optional settings
      * @param options.keepConnectionState do not write the connection state false, for a device a rebuild of the
      *   same node replaces

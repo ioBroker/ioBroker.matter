@@ -2166,8 +2166,8 @@ class Controller implements GeneralNode {
                     this.#unwatchAllPeers();
                 },
             },
-            // First, so they are written even when the slower steps below do not finish before the process ends;
-            // no report can set them again once the observers above are closed
+            // First, so they are written even when the slower steps below do not finish before the process ends.
+            // A report or build already running can still set them again; destroying the nodes writes them last.
             {
                 what: 'connection states',
                 run: () =>
@@ -2240,7 +2240,7 @@ class Controller implements GeneralNode {
                     await runShutdownSteps(
                         [...this.#nodes.values()].map(node => ({
                             what: `node ${node.logLabel}`,
-                            run: () => node.destroy({ keepConnectionState: true }),
+                            run: () => node.destroy(),
                         })),
                         (what, error) =>
                             this.#adapter.log.warn(`Error stopping ${what}: ${inspect(error, { depth: 10 })}`),

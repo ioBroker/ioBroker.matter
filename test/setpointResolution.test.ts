@@ -19,8 +19,24 @@ class Adapter {
     async getForeignObjectAsync(id: string): Promise<ioBroker.Object> {
         const common: ioBroker.StateCommon =
             id === MODE
-                ? { name: id, type: 'number', role: 'level.mode.thermostat', read: true, write: true, states: MODE_STATES }
-                : { name: id, type: 'number', role: 'level.temperature', read: true, write: true, min: 5, max: 35, unit: '°C' };
+                ? {
+                      name: id,
+                      type: 'number',
+                      role: 'level.mode.thermostat',
+                      read: true,
+                      write: true,
+                      states: MODE_STATES,
+                  }
+                : {
+                      name: id,
+                      type: 'number',
+                      role: 'level.temperature',
+                      read: true,
+                      write: true,
+                      min: 5,
+                      max: 35,
+                      unit: '°C',
+                  };
         return { _id: id, type: 'state', common, native: {} } as ioBroker.Object;
     }
 
@@ -74,17 +90,35 @@ describe('ClimateControlDevice setpoint resolution', function () {
     });
 
     it('lets the current mode decide which kind a single untyped setpoint stands for', async function () {
-        const heating = await makeThermostat([{ name: 'SET', id: SET }, { name: 'MODE', id: MODE }], 'HEAT');
+        const heating = await makeThermostat(
+            [
+                { name: 'SET', id: SET },
+                { name: 'MODE', id: MODE },
+            ],
+            'HEAT',
+        );
         strictEqual(heating.device.hasSetpoint(SetpointKind.Heating), true);
         strictEqual(heating.device.hasSetpoint(SetpointKind.Cooling), false);
 
-        const cooling = await makeThermostat([{ name: 'SET', id: SET }, { name: 'MODE', id: MODE }], 'COOL');
+        const cooling = await makeThermostat(
+            [
+                { name: 'SET', id: SET },
+                { name: 'MODE', id: MODE },
+            ],
+            'COOL',
+        );
         strictEqual(cooling.device.hasSetpoint(SetpointKind.Heating), false);
         strictEqual(cooling.device.hasSetpoint(SetpointKind.Cooling), true);
     });
 
     it('serves every supported kind from a single untyped setpoint while the mode selects neither', async function () {
-        const { device } = await makeThermostat([{ name: 'SET', id: SET }, { name: 'MODE', id: MODE }], 'AUTO');
+        const { device } = await makeThermostat(
+            [
+                { name: 'SET', id: SET },
+                { name: 'MODE', id: MODE },
+            ],
+            'AUTO',
+        );
 
         deepStrictEqual(device.supportedSetpointKinds(), [SetpointKind.Heating, SetpointKind.Cooling]);
         strictEqual(device.hasSetpoint(SetpointKind.Heating), true);
@@ -129,7 +163,13 @@ describe('ClimateControlDevice setpoint resolution', function () {
     });
 
     it('re-resolves which kind the untyped setpoint stands for when the mode changes after init', async function () {
-        const { device } = await makeThermostat([{ name: 'SET', id: SET }, { name: 'MODE', id: MODE }], 'HEAT');
+        const { device } = await makeThermostat(
+            [
+                { name: 'SET', id: SET },
+                { name: 'MODE', id: MODE },
+            ],
+            'HEAT',
+        );
         strictEqual(device.hasSetpoint(SetpointKind.Heating), true);
         strictEqual(device.hasSetpoint(SetpointKind.Cooling), false);
 

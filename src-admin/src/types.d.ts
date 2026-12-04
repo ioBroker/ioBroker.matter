@@ -207,10 +207,10 @@ export interface GUIMessage {
 
     progress?: {
         close?: boolean;
-        title?: string;
-        text?: string;
+        title?: ioBroker.StringOrTranslated;
+        text?: ioBroker.StringOrTranslated;
         /** Secondary text shown below progress (e.g., patience notice) */
-        subText?: string;
+        subText?: ioBroker.StringOrTranslated;
         indeterminate?: boolean;
         value?: number;
         /** Whether the progress dialog can be cancelled */

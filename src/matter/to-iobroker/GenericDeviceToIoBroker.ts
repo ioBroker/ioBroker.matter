@@ -28,7 +28,7 @@ import { PropertyType } from '../../lib/devices/DeviceStateObject';
 import type { DeviceOptions } from '../../lib/devices/GenericDevice';
 import { decamelize, toHex } from '../../lib/utils';
 import { formatPeerLogLabel } from '../nodeLogLabel';
-import type { StructuredJsonFormData } from '../../lib/JsonConfigUtils';
+import { type StructuredJsonFormData, TranslatableText } from '../../lib/JsonConfigUtils';
 import type { DeviceStatus } from '@iobroker/dm-utils';
 import type {
     CustomStateCommon,
@@ -1119,7 +1119,7 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             result.matterClusters[`__header__${behaviorId}`] = decamelize(behaviorId);
             result.matterClusters[`${behaviorId}__Features`] = activeFeatures.length
                 ? activeFeatures.join(', ')
-                : 'no explicit feature set';
+                : new TranslatableText('Basic features set');
             result.matterClusters[`${behaviorId}__Revision`] = clusterState.clusterRevision;
         }
 

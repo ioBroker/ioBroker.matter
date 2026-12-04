@@ -61,7 +61,7 @@ import {
 import type { MatterAdapter } from '../main';
 import type { GenericDeviceToIoBroker } from './to-iobroker/GenericDeviceToIoBroker';
 import ioBrokerDeviceFabric, { childEndpointsAreOwnDevices, identifyDeviceTypes } from './to-iobroker/ioBrokerFactory';
-import type { StructuredJsonFormData } from '../lib/JsonConfigUtils';
+import { type StructuredJsonFormData, TranslatableText } from '../lib/JsonConfigUtils';
 import type { DeviceStatus, ConfigConnectionType } from '@iobroker/dm-utils';
 import { VendorIds } from '../lib/vendorIDs';
 import { NodeIcdManager } from './NodeIcdManager';
@@ -720,9 +720,11 @@ export class GeneralMatterNode {
         await this.adapter.sendToGui({
             command: 'progress',
             progress: {
-                title: 'Software Update',
-                text: 'Querying for update...',
-                subText: 'Updates can take several minutes and may appear stuck. Please be patient.',
+                title: this.adapter.getText('Software Update'),
+                text: this.adapter.getText('Querying for update...'),
+                subText: this.adapter.getText(
+                    'Updates can take several minutes and may appear stuck. Please be patient.',
+                ),
                 indeterminate: true,
                 cancelable: true,
                 cancelNodeId: this.nodeId,
@@ -950,7 +952,7 @@ export class GeneralMatterNode {
         }
         const currentState = this.#currentUpdateState;
 
-        let text: string;
+        let text: ioBroker.Translated;
         let indeterminate = true;
         let value: number | undefined;
         // Cancel is only available during Querying and Downloading states
@@ -959,36 +961,38 @@ export class GeneralMatterNode {
         switch (currentState) {
             case OtaSoftwareUpdateRequestor.UpdateState.Querying:
             case OtaSoftwareUpdateRequestor.UpdateState.DelayedOnQuery:
-                text = 'Querying for update...';
+                text = this.adapter.getText('Querying for update...');
                 cancelable = true;
                 break;
             case OtaSoftwareUpdateRequestor.UpdateState.Downloading:
                 value = progress ?? 0;
-                text = `Downloading update... ${value}%`;
+                text = this.adapter.getText('Downloading update... %s%', value);
                 indeterminate = false;
                 cancelable = true;
                 break;
             case OtaSoftwareUpdateRequestor.UpdateState.Applying:
             case OtaSoftwareUpdateRequestor.UpdateState.DelayedOnApply:
-                text = 'Applying update...';
+                text = this.adapter.getText('Applying update...');
                 break;
             case OtaSoftwareUpdateRequestor.UpdateState.RollingBack:
-                text = 'Rolling back update...';
+                text = this.adapter.getText('Rolling back update...');
                 break;
             case OtaSoftwareUpdateRequestor.UpdateState.Idle:
                 // Update complete or canceled, consider finished
                 await this.onSoftwareUpdateComplete(prevState === OtaSoftwareUpdateRequestor.UpdateState.Applying);
                 return;
             default:
-                text = `Update state: ${currentState}`;
+                text = this.adapter.getText('Update state: %s', String(currentState));
         }
 
         await this.adapter.sendToGui({
             command: 'progress',
             progress: {
-                title: 'Software Update',
+                title: this.adapter.getText('Software Update'),
                 text,
-                subText: 'Updates can take several minutes and may appear stuck. Please be patient.',
+                subText: this.adapter.getText(
+                    'Updates can take several minutes and may appear stuck. Please be patient.',
+                ),
                 indeterminate,
                 value,
                 cancelable,
@@ -1985,7 +1989,10 @@ export class GeneralMatterNode {
                             const interfaces = networkInterfaces.filter(({ isOperational }) => isOperational);
                             if (interfaces.length) {
                                 interfaces.forEach(({ name, hardwareAddress, iPv4Addresses, iPv6Addresses }, index) => {
-                                    result.network[`__header__${index}_${name}`] = `Interface ${index} "${name}"`;
+                                    result.network[`__header__${index}_${name}`] = new TranslatableText(
+                                        'Interface %s',
+                                        `${index} "${name}"`,
+                                    );
                                     result.network[`${index}_${name}__HardwareAddress`] = bytesToMac(hardwareAddress);
                                     result.network[`${index}_${name}__IPv4Addresses`] = iPv4Addresses
                                         .map(ip => bytesToIpV4(ip))
@@ -2055,7 +2062,7 @@ export class GeneralMatterNode {
                 result.rootEndpointClusters[`__header__${behaviorId}`] = decamelize(behaviorId);
                 result.rootEndpointClusters[`${behaviorId}__Features`] = activeFeatures.length
                     ? activeFeatures.join(', ')
-                    : 'Basic features set';
+                    : new TranslatableText('Basic features set');
                 result.rootEndpointClusters[`${behaviorId}__Revision`] = clusterState.clusterRevision;
             }
         }
@@ -2069,9 +2076,9 @@ export class GeneralMatterNode {
         };
 
         if (!this.node.lifecycle.isSeeded) {
-            status.warning = 'The Node is not yet initialized ... Trying to connect.';
+            status.warning = this.adapter.getText('The Node is not yet initialized ... Trying to connect.');
         } else if (this.node.lifecycle.connectionState === NodeConnectionState.Reconnecting) {
-            status.warning = 'The Node is currently reconnecting ...';
+            status.warning = this.adapter.getText('The Node is currently reconnecting ...');
         }
 
         if (this.node.lifecycle.isConnected) {
@@ -2176,7 +2183,7 @@ export class GeneralMatterNode {
                 : this.#enabled
                   ? 'The node is currently not connected.'
                   : 'The node is disabled.',
-            status: decamelize(NodeConnectionState[this.node.lifecycle.connectionState]),
+            status: new TranslatableText(decamelize(NodeConnectionState[this.node.lifecycle.connectionState])),
         };
 
         result.connection.address = this.#connectedAddress;
@@ -2214,7 +2221,9 @@ export class GeneralMatterNode {
                             ? `${VendorIds[vendorId]} (${toUpperCaseHex(vendorId)})`
                             : toUpperCaseHex(vendorId);
                         result.connection[`fabric${fabricId}__${vendorName}`] =
-                            `${fabric.label}${ownFabricIndex === fabric.fabricIndex ? ' (Own)' : ''}`;
+                            ownFabricIndex === fabric.fabricIndex
+                                ? new TranslatableText('%s (Own)', fabric.label)
+                                : fabric.label;
                         // TODO Add name lookup and button to manage beside own Fabric index
                     });
                 }

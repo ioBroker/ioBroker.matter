@@ -293,7 +293,11 @@ class App extends GenericApp<GenericAppProps, AppState> {
 
         this.socket
             .subscribeState(`system.adapter.matter.${this.instance}.alive`, this.onAlive)
-            .catch(e => this.showError(`Cannot subscribe on system.adapter.matter.${this.instance}.alive: ${e}`));
+            .catch(e =>
+                this.showError(
+                    I18n.t('Cannot subscribe on %s: %s', `system.adapter.matter.${this.instance}.alive`, String(e)),
+                ),
+            );
 
         const alive = await this.socket.getState(`system.adapter.matter.${this.instance}.alive`);
 
@@ -692,12 +696,14 @@ class App extends GenericApp<GenericAppProps, AppState> {
                     pass: adapterSettings.pass,
                 });
                 if (result.error) {
-                    this.showToast(result.error);
+                    this.showToast(I18n.t(result.error));
                     return false;
                 }
                 return result.result;
             }
-            this.showToast('You need a running matter instance to add more than one bridge or more than 2 devices');
+            this.showToast(
+                I18n.t('You need a running matter instance to add more than one bridge or more than 2 devices'),
+            );
             return false;
         }
         return false;
@@ -742,7 +748,7 @@ class App extends GenericApp<GenericAppProps, AppState> {
             this.setState({ changed: false });
             isClose && GenericApp.onClose();
         } catch (e) {
-            window.alert(`Cannot save configuration: ${e.message}`);
+            window.alert(I18n.t('Cannot save configuration: %s', e.message));
         }
     }
 
@@ -959,7 +965,7 @@ class App extends GenericApp<GenericAppProps, AppState> {
                     action={[
                         <IconButton
                             key="close"
-                            aria-label="Close"
+                            aria-label={I18n.t('Close')}
                             color="inherit"
                             className={this.props.classes?.close}
                             onClick={() => {

@@ -3,6 +3,7 @@
  * Helper functions for processing network data and visualization
  */
 
+import { I18n } from '@iobroker/gui-components';
 import type {
     NetworkNodeData,
     ThreadNeighborEntry,
@@ -448,25 +449,25 @@ export function buildWiFiAccessPoints(nodes: NetworkNodeData[]): WiFiAccessPoint
  */
 export function getThreadRoleName(role: ThreadRoutingRole | number | null): string {
     if (role === null) {
-        return 'Unknown';
+        return I18n.t('Unknown');
     }
     switch (role) {
         case 0:
-            return 'Unspecified';
+            return I18n.t('Unspecified');
         case 1:
-            return 'Unassigned';
+            return I18n.t('Unassigned');
         case 2:
-            return 'Sleepy End Device';
+            return I18n.t('Sleepy End Device');
         case 3:
-            return 'End Device';
+            return I18n.t('End Device');
         case 4:
-            return 'Standby Mesh Extender';
+            return I18n.t('Standby Mesh Extender');
         case 5:
-            return 'Mesh Extender';
+            return I18n.t('Mesh Extender');
         case 6:
-            return 'Leader';
+            return I18n.t('Leader');
         default:
-            return 'Unknown';
+            return I18n.t('Unknown');
     }
 }
 
@@ -480,7 +481,7 @@ export function formatThreadVersion(tlv: number | null): string | null {
     }
     const names: Record<number, string> = { 1: '1.0', 2: '1.1', 3: '1.2', 4: '1.3', 5: '1.4' };
     const name = names[tlv];
-    return name !== undefined ? `Thread ${name}` : `Thread unknown (${tlv})`;
+    return name !== undefined ? `Thread ${name}` : I18n.t('Thread unknown (%s)', tlv.toString());
 }
 
 /**
@@ -488,13 +489,13 @@ export function formatThreadVersion(tlv: number | null): string | null {
  */
 export function getWiFiSecurityTypeName(securityType: number | null): string {
     if (securityType === null) {
-        return 'Unknown';
+        return I18n.t('Unknown');
     }
     switch (securityType) {
         case 0:
-            return 'Unspecified';
+            return I18n.t('Unspecified');
         case 1:
-            return 'None';
+            return I18n.t('None');
         case 2:
             return 'WEP';
         case 3:
@@ -504,7 +505,7 @@ export function getWiFiSecurityTypeName(securityType: number | null): string {
         case 5:
             return 'WPA3 Personal';
         default:
-            return 'Unknown';
+            return I18n.t('Unknown');
     }
 }
 
@@ -513,7 +514,7 @@ export function getWiFiSecurityTypeName(securityType: number | null): string {
  */
 export function getWiFiVersionName(version: number | null): string {
     if (version === null) {
-        return 'Unknown';
+        return I18n.t('Unknown');
     }
     switch (version) {
         case 0:
@@ -531,7 +532,7 @@ export function getWiFiVersionName(version: number | null): string {
         case 6:
             return '802.11ah';
         default:
-            return 'Unknown';
+            return I18n.t('Unknown');
     }
 }
 
@@ -1326,17 +1327,19 @@ export const DIAGNOSTIC_MESH_NODE_EXPLANATION =
 export function formatThreadDiagnosticsPartialReason(reason: ThreadDiagnosticsPartialReason): string | undefined {
     switch (reason) {
         case 'petition_rejected':
-            return 'Diagnostics unavailable: Border Router rejected the commissioner request. Stored credentials may not match this network.';
+            return I18n.t(
+                'Diagnostics unavailable: Border Router rejected the commissioner request. Stored credentials may not match this network.',
+            );
         case 'dtls_failed':
-            return 'Diagnostics unavailable: secure handshake to the Border Router failed.';
+            return I18n.t('Diagnostics unavailable: secure handshake to the Border Router failed.');
         case 'border_router_unreachable':
-            return 'Diagnostics unavailable: Border Router not reachable.';
+            return I18n.t('Diagnostics unavailable: Border Router not reachable.');
         case 'timeout':
-            return 'Diagnostics unavailable: query timed out.';
+            return I18n.t('Diagnostics unavailable: query timed out.');
         case 'rest_unreachable':
-            return 'Diagnostics unavailable: REST API not reachable.';
+            return I18n.t('Diagnostics unavailable: REST API not reachable.');
         case 'rest_protocol':
-            return 'Diagnostics unavailable: REST API returned an unexpected response.';
+            return I18n.t('Diagnostics unavailable: REST API returned an unexpected response.');
         default:
             return undefined;
     }

@@ -25,7 +25,7 @@ import { ClientNodePhysicalProperties, CommissioningClient, isObject } from '@ma
 import { BasicInformationClient } from '@matter/main/behaviors';
 import { PeerAddress } from '@matter/main/protocol';
 import { ICD_LIT_ICON } from './icons';
-import { formatDuration, icdWaitingLabel, icdWakeInstructionText } from '../matter/icdUtils';
+import { formatDuration, formatDurationPerLanguage, icdWaitingLabel, icdWakeInstructionText } from '../matter/icdUtils';
 import { IcdMultiAdminConflictError, type IcdForeignAdmin, type NodeIcdManager } from '../matter/NodeIcdManager';
 import { VendorIds } from './vendorIDs';
 import { toUpperCaseHex } from './utils';
@@ -63,32 +63,8 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
             actions.push({
                 id: 'checkNodeUpdates',
                 icon: 'update',
-                title: {
-                    en: 'Check Updates',
-                    de: 'Updates prüfen',
-                    ru: 'Проверка обновлений',
-                    pt: 'Verificar actualizações',
-                    nl: 'Updates controleren',
-                    fr: 'Vérifier les mises à jour',
-                    it: 'Controllare gli aggiornamenti',
-                    es: 'Comprobar actualizaciones',
-                    pl: 'Sprawdź aktualizacje',
-                    uk: 'Перевірте оновлення',
-                    'zh-cn': 'Check Updates',
-                },
-                description: {
-                    en: 'Check for Node updates',
-                    de: 'Node-Updates prüfen',
-                    ru: 'Проверьте наличие обновлений узла',
-                    pt: 'Verificar se há actualizações do Node',
-                    nl: 'Controleren op Node-updates',
-                    fr: 'Vérifier les mises à jour de Node',
-                    it: 'Verifica degli aggiornamenti dei nodi',
-                    es: 'Buscar actualizaciones de nodos',
-                    pl: 'Sprawdź aktualizacje węzła',
-                    uk: 'Перевірте наявність оновлень вузла',
-                    'zh-cn': 'Check for Node updates',
-                },
+                title: this.#adapter.getText('Check Updates'),
+                description: this.#adapter.getText('Check for Node updates'),
                 handler: this.checkNodeUpdates.bind(this),
                 timeout: 30_000,
             });
@@ -175,13 +151,22 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         }
     }
 
+    /** `getText(key, duration)`, with the duration's unit symbols in the language of each translation. */
+    #getTextWithDuration(key: string, seconds: number): ioBroker.Translated {
+        // '%s' as the argument keeps the placeholder; without an argument getText returns {} for a key with %s
+        return formatDurationPerLanguage(this.#adapter.getText(key, '%s'), key, seconds, {
+            hours: this.#adapter.getText('Duration unit hours'),
+            minutes: this.#adapter.getText('Duration unit minutes'),
+            seconds: this.#adapter.getText('Duration unit seconds'),
+        });
+    }
+
     #getIcdIndicator(ioNode: GeneralMatterNode): StatusIndicator | undefined {
         const icd = ioNode.icd;
         if (icd === undefined || !icd.litCapable) {
             return undefined;
         }
         const idleDuration = icd.info?.idleModeDuration;
-        const interval = idleDuration !== undefined ? formatDuration(idleDuration) : undefined;
 
         return {
             id: 'icd',
@@ -195,16 +180,18 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
                 {
                     value: 'lit',
                     color: 'ok',
-                    tooltip: interval
-                        ? this.#adapter.getText('ICD tooltip battery saver active with interval', interval)
-                        : this.#adapter.getText('ICD tooltip battery saver active'),
+                    tooltip:
+                        idleDuration !== undefined
+                            ? this.#getTextWithDuration('ICD tooltip battery saver active with interval', idleDuration)
+                            : this.#adapter.getText('ICD tooltip battery saver active'),
                 },
                 {
                     value: 'litOffline',
                     color: 'error',
-                    tooltip: interval
-                        ? this.#adapter.getText('ICD tooltip battery saver offline with interval', interval)
-                        : this.#adapter.getText('ICD tooltip battery saver offline'),
+                    tooltip:
+                        idleDuration !== undefined
+                            ? this.#getTextWithDuration('ICD tooltip battery saver offline with interval', idleDuration)
+                            : this.#adapter.getText('ICD tooltip battery saver offline'),
                 },
                 {
                     value: 'pending',
@@ -461,7 +448,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
     }
 
     async #handleOnStatusNode(node: GeneralMatterNode, context: ActionContext): Promise<{ refresh: DeviceRefresh }> {
-        const schema = convertDataToJsonConfig(await node.getConnectionStatus());
+        const schema = convertDataToJsonConfig(await node.getConnectionStatus(), this.#adapter.getText);
 
         await context.showForm(schema, {
             data: {},
@@ -500,7 +487,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         await this.#adapter.sendToGui({
             command: 'progress',
             progress: {
-                title: this.#adapter.t('Unpairing node...'),
+                title: this.#adapter.getText('Unpairing node...'),
                 indeterminate: true,
                 value: 0,
             },
@@ -823,7 +810,6 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
 
         const info = icd.info;
         const idleDuration = info?.idleModeDuration;
-        const interval = idleDuration !== undefined ? formatDuration(idleDuration) : undefined;
         // `showingBatterySaver` (from the peer's operatingMode) is what the card indicator shows and must
         // drive the form's display; `registered` is our own registration attempt and can disagree with it
         // (e.g. right after a failed resync leaves us unregistered but the peer still reports LIT) - it is
@@ -837,8 +823,8 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
             _currentMode: {
                 type: 'staticText',
                 text: showingBatterySaver
-                    ? interval
-                        ? this.#adapter.getText('ICD form current battery saver with interval', interval)
+                    ? idleDuration !== undefined
+                        ? this.#getTextWithDuration('ICD form current battery saver with interval', idleDuration)
                         : this.#adapter.getText('ICD form current battery saver')
                     : this.#adapter.getText('ICD form current standard'),
             },
@@ -848,9 +834,10 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
             items._offline = {
                 type: 'staticText',
                 newLine: true,
-                text: interval
-                    ? this.#adapter.getText('ICD form offline with interval', interval)
-                    : this.#adapter.getText('ICD form offline'),
+                text:
+                    idleDuration !== undefined
+                        ? this.#getTextWithDuration('ICD form offline with interval', idleDuration)
+                        : this.#adapter.getText('ICD form offline'),
                 style: { color: '#d32f2f', fontWeight: 'bold' },
             };
         }
@@ -889,9 +876,10 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         items._batterySaverInfo = {
             type: 'staticText',
             newLine: true,
-            text: interval
-                ? this.#adapter.getText('ICD form battery saver explanation with interval', interval)
-                : this.#adapter.getText('ICD form battery saver explanation'),
+            text:
+                idleDuration !== undefined
+                    ? this.#getTextWithDuration('ICD form battery saver explanation with interval', idleDuration)
+                    : this.#adapter.getText('ICD form battery saver explanation'),
         };
         items._ecosystemWarning = {
             type: 'infoBox',
@@ -957,10 +945,8 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
             return { refresh: 'none' };
         }
         // idleModeDuration can also have changed while the form was open.
-        const freshInterval =
-            icd.info?.idleModeDuration !== undefined ? formatDuration(icd.info.idleModeDuration) : undefined;
         return target
-            ? this.#runIcdEnable(ioNode, icd, context, freshInterval)
+            ? this.#runIcdEnable(ioNode, icd, context, icd.info?.idleModeDuration)
             : this.#runIcdDisable(ioNode, icd, context);
     }
 
@@ -1074,11 +1060,18 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         ioNode: GeneralMatterNode,
         icd: NodeIcdManager,
         context: ActionContext,
-        interval: string | undefined,
+        idleDuration: number | undefined,
     ): Promise<{ refresh: DeviceRefresh }> {
         const confirmation = [
-            interval
-                ? this.#adapter.t('ICD confirm enable with interval', interval)
+            idleDuration !== undefined
+                ? this.#adapter.t(
+                      'ICD confirm enable with interval',
+                      formatDuration(idleDuration, {
+                          hours: this.#adapter.t('Duration unit hours'),
+                          minutes: this.#adapter.t('Duration unit minutes'),
+                          seconds: this.#adapter.t('Duration unit seconds'),
+                      }),
+                  )
                 : this.#adapter.t('ICD confirm enable'),
             this.#adapter.t('ICD form ecosystem warning'),
             this.#adapter.t('ICD form iobroker restart warning'),
@@ -1271,7 +1264,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
                         type: 'staticText',
                         newLine: true,
                         text: this.#adapter.getText(
-                            'This value is just a proposal for the device The device may decide for an other maximum interval.',
+                            'This value is just a proposal for the device. The device may decide for another maximum interval.',
                         ),
                     };
                     if (ClientNodePhysicalProperties(node.node).isBatteryPowered) {
@@ -1429,22 +1422,22 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         const node = this.#adapter.controllerNode?.nodes.get(nodeId);
 
         if (!node) {
-            return { error: 'Node not found' };
+            return { error: this.#adapter.t('Node not found') };
         }
 
         if (endpointId === undefined) {
             // Get Node details
-            const schema = convertDataToJsonConfig(node.getNodeDetails());
+            const schema = convertDataToJsonConfig(node.getNodeDetails(), this.#adapter.getText);
             return { id, schema, data: {} };
         }
 
         // Get Endpoint details
         const device = node.devices.get(endpointId);
         if (!device) {
-            return { error: 'Device not found' };
+            return { error: this.#adapter.t('Device not found') };
         }
 
-        const schema = convertDataToJsonConfig(device.getDeviceDetails(node.isConnected));
+        const schema = convertDataToJsonConfig(device.getDeviceDetails(node.isConnected), this.#adapter.getText);
 
         return { id, schema, data: {} };
     }

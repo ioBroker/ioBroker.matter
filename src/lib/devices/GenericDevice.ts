@@ -5,6 +5,7 @@ import type { BridgeDeviceDescription } from '../../ioBrokerTypes';
 import type { CustomStateCommon, CustomStatesRecord } from '../../matter/to-iobroker/custom-states';
 import { DeviceStateObject, PropertyType, ValueType } from './DeviceStateObject';
 import { TeardownRegistry } from '../TeardownRegistry';
+import { TranslatableText } from '../JsonConfigUtils';
 import { EventEmitter } from 'node:events';
 
 export interface DeviceOptions extends BridgeDeviceDescription {
@@ -944,14 +945,18 @@ export abstract class GenericDevice extends EventEmitter {
             if (valueType === ValueType.Enum) {
                 const modes = stateObject?.modes;
                 if (modes) {
-                    states.__smalltext__AllowedValues = `Allowed values: ${Object.entries(modes)
-                        .map(([key, value]) => `${key} (${value})`)
-                        .join(', ')}`;
+                    states.__smalltext__AllowedValues = new TranslatableText(
+                        'Allowed values: %s',
+                        Object.entries(modes)
+                            .map(([key, value]) => `${key} (${value})`)
+                            .join(', '),
+                    );
                 }
             }
             if (includeObjectIds) {
                 if (write !== read && write && read) {
-                    states[`__smalltext__${name}`] = `Write: ${write}, Read: ${read}`;
+                    states[`__smalltext__${name}_write`] = new TranslatableText('Write: %s', write);
+                    states[`__smalltext__${name}_read`] = new TranslatableText('Read: %s', read);
                 } else {
                     states[`__smalltext__${name}`] = write ?? read;
                 }

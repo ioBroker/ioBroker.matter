@@ -142,7 +142,7 @@ class Options extends Component<OptionsProps, OptionsState> {
                                 this.props.socket
                                     .sendTo(`matter.${this.props.instance}`, 'reset', {})
                                     .then(() => this.props.showToast(I18n.t('Done')))
-                                    .catch(e => this.props.showToast(`Cannot reset: ${e}`));
+                                    .catch(e => this.props.showToast(I18n.t('Cannot reset: %s', String(e))));
                             } else {
                                 this.setState({ dialogLevel: 1 });
                             }

@@ -1,4 +1,4 @@
-import { Endpoint, type Behavior, type MaybePromise, type Transitions } from '@matter/main';
+import { Endpoint, type Behavior, type Duration, type MaybePromise, type Transitions } from '@matter/main';
 import { PumpDevice } from '@matter/main/devices';
 import { PumpConfigurationAndControl, type LevelControl } from '@matter/main/clusters';
 import {
@@ -37,7 +37,7 @@ class EventedPumpLevelControlServer extends LevelControlServer {
 
     override moveToLevelLogic(
         level: number,
-        transitionTime: number | null,
+        transitionTime: Duration | null,
         withOnOff: boolean,
         options?: LevelControl.Options,
     ): MaybePromise {
@@ -58,7 +58,7 @@ class EventedPumpLevelControlServer extends LevelControlServer {
     override stepLogic(
         stepMode: LevelControl.StepMode,
         stepSize: number,
-        transitionTime: number | null,
+        transitionTime: Duration | null,
         withOnOff: boolean,
         options?: LevelControl.Options,
     ): MaybePromise {
@@ -86,7 +86,7 @@ class EventedPumpLevelControlServer extends LevelControlServer {
 // eslint-disable-next-line @typescript-eslint/no-namespace
 namespace EventedPumpLevelControlServer {
     export class Internal extends LevelControlServer.Internal {
-        currentTransitionTime?: number | null;
+        currentTransitionTime?: Duration | null;
     }
 }
 

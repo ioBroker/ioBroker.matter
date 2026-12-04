@@ -1,4 +1,4 @@
-import { type Behavior, type MaybePromise, type Transitions } from '@matter/main';
+import { type Behavior, type Duration, type MaybePromise, type Transitions } from '@matter/main';
 import { DimmableLightRequirements } from '@matter/main/devices';
 import type { LevelControl } from '@matter/main/clusters';
 import { IoBrokerEvents } from './IoBrokerEvents';
@@ -30,7 +30,7 @@ export class EventedLightingLevelControlServer extends DimmableLightRequirements
 
     override moveToLevelLogic(
         level: number,
-        transitionTime: number | null,
+        transitionTime: Duration | null,
         withOnOff: boolean,
         options?: LevelControl.Options,
     ): MaybePromise {
@@ -51,7 +51,7 @@ export class EventedLightingLevelControlServer extends DimmableLightRequirements
     override stepLogic(
         stepMode: LevelControl.StepMode,
         stepSize: number,
-        transitionTime: number | null,
+        transitionTime: Duration | null,
         withOnOff: boolean,
         options?: LevelControl.Options,
     ): MaybePromise {
@@ -79,7 +79,7 @@ export class EventedLightingLevelControlServer extends DimmableLightRequirements
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace EventedLightingLevelControlServer {
     export class Internal extends DimmableLightRequirements.LevelControlServer.Internal {
-        currentTransitionTime?: number | null;
+        currentTransitionTime?: Duration | null;
         offAtMinLevel = false;
     }
 }

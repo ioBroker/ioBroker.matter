@@ -20,10 +20,9 @@ import {
     getEdgeSignalScore,
     getThreadRoleName,
     signalLevelToSignalColor,
-    lqiToEdgeLength,
-    LEAF_EDGE_LENGTH_PENALTY,
     decodeMeshcopStateBitmap,
     stripMdnsHostname,
+    EXTERNAL_ALWAYS_ON_NOTE,
     parseExtendedAddressToHex,
     buildMatterRloc16ByXp,
     buildDiagnosticRloc16Map,
@@ -31,9 +30,12 @@ import {
     findDiagnosticMeshNodes,
     mergeDiagnosticEdges,
     findDiagnosticNodeByExtMac,
+    findCorroboratingDiagnostics,
+    shouldHideExternalDevice,
     type ThreadConnection,
 } from './NetworkUtils';
 import { createNodeIconDataUrl, createBorderRouterIconDataUrl, createUnknownDeviceIconDataUrl } from './NetworkIcons';
+import { applyThreadSprings, DEFAULT_NODE_MASS, type ThreadSpringPair } from './ThreadSprings';
 
 export interface ThreadGraphProps extends BaseNetworkGraphProps {
     /** mDNS-discovered Thread Border Routers, keyed by uppercase xa hex */
@@ -49,6 +51,9 @@ export interface ThreadGraphProps extends BaseNetworkGraphProps {
 const EMPTY_DIAGNOSTICS: ReadonlyMap<string, ThreadDiagnosticsBatch> = new Map();
 
 class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphState> {
+    /** Icon factory per graph node id of the current graph, plain or selected variant. */
+    private readonly nodeIcons = new Map<string, (isHighlighted: boolean) => string>();
+
     componentDidUpdate(prevProps: ThreadGraphProps): void {
         super.componentDidUpdate(prevProps);
         // BaseNetworkGraph only watches `nodes`/`darkMode`/`selectedNodeId`; rebuild also when the
@@ -136,6 +141,7 @@ class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphSta
         }
 
         this.clearOriginalEdgeColors();
+        this.nodeIcons.clear();
 
         const { nodes: allNodes, darkMode, borderRouters } = this.props;
         const hideOfflineNodes = this.props.hideOfflineNodes ?? false;
@@ -201,13 +207,15 @@ class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphSta
             if (shouldHide) {
                 hiddenNodeIds.add(node.nodeId);
             }
+            this.nodeIcons.set(node.nodeId, isHighlighted =>
+                createNodeIconDataUrl(node.deviceType, role, isOffline, isHighlighted),
+            );
 
             graphNodes.push({
                 id: node.nodeId,
                 label: node.name,
                 shape: 'image',
                 image: createNodeIconDataUrl(node.deviceType, role, isOffline),
-                size: 24,
                 font: { color: darkMode ? '#e0e0e0' : '#333333' },
                 title: `${node.name}\n${I18n.t('Role')}: ${roleName}\n${I18n.t('Extended Address')}: ${extAddrHex}\n${isOffline ? I18n.t('Offline') : I18n.t('Connected')}`,
                 networkType: 'thread',
@@ -222,34 +230,20 @@ class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphSta
         for (const node of threadNodes) {
             nodeConnectionStatus.set(node.nodeId, node.isConnected);
         }
-        const neighborCount = new Map<string, number>();
-        for (const node of threadNodes) {
-            neighborCount.set(node.nodeId, node.thread?.neighborTable?.length ?? 0);
-        }
+        const nodesById = new Map(threadNodes.map(node => [node.nodeId, node]));
 
         // External devices: known Border Routers (friendly label/icon) vs unidentified neighbors
         for (const device of externalDevices) {
-            const hasOnlineObserver = device.seenBy.some(id => nodeConnectionStatus.get(id) === true);
-
-            // Unknown externals are pure neighbor-table inference. Two stale-cache signatures we
-            // always filter: (1) every observer offline (can't re-confirm); (2) a single observer
-            // that has other neighbors (single-source ghost from an otherwise-reachable node).
-            // BRs have independent mDNS evidence — honor only the user toggle for them.
-            let shouldHide: boolean;
-            if (device.kind === 'unknown') {
-                shouldHide = !hasOnlineObserver;
-                if (!shouldHide && device.seenBy.length === 1 && (neighborCount.get(device.seenBy[0]) ?? 0) > 1) {
-                    shouldHide = true;
-                }
-            } else {
-                shouldHide = hideOfflineNodes && !hasOnlineObserver;
-            }
+            const shouldHide = shouldHideExternalDevice(device, nodesById, {
+                diagnostics: threadDiagnostics,
+                hideOfflineNodes,
+            });
             if (shouldHide) {
                 hiddenNodeIds.add(device.id);
             }
 
             if (device.kind === 'br') {
-                const hostname = device.hostname !== undefined ? stripMdnsHostname(device.hostname) : undefined;
+                const hostname = stripMdnsHostname(device.hostname);
                 const top = (hostname ?? device.networkName ?? I18n.t('Border Router')).slice(0, 24);
                 const decoded = decodeMeshcopStateBitmap(device.stateBitmapHex);
                 const isLeader = decoded?.threadRoleValue === 3;
@@ -284,34 +278,37 @@ class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphSta
                 ]
                     .filter(Boolean)
                     .join('\n');
+                this.nodeIcons.set(device.id, isHighlighted =>
+                    createBorderRouterIconDataUrl(isHighlighted, isLeader, isPrimaryBbr),
+                );
                 graphNodes.push({
                     id: device.id,
                     label: `${top}${suffix}`,
                     shape: 'image',
                     image: createBorderRouterIconDataUrl(false, isLeader, isPrimaryBbr),
-                    size: 26,
                     font: { color: darkMode ? '#e0e0e0' : '#333333' },
                     title: tooltip || (hostname ?? I18n.t('Border Router')),
                     networkType: 'thread',
                     hidden: shouldHide,
                 });
             } else {
-                const baseType = device.isRouter ? I18n.t('External Router') : I18n.t('External Device');
-                // Enrich the label with the diagnostic vendor name when the BR netdiag reports one
-                // for this extended address (a divergent border-agent/radio-MAC BR stays "unknown"
-                // here — same as upstream — but at least surfaces its vendor).
-                const diagNode = findDiagnosticNodeByExtMac(threadDiagnostics, device.extAddressHex);
+                const baseType = device.isRouter ? I18n.t('External always-on device') : I18n.t('External Device');
+                // Labelled only from the record that vouches for the device: a record the visibility
+                // rule rejected would put vendor text on the graph that nothing supports.
+                const diagNode = findCorroboratingDiagnostics(threadDiagnostics, device)?.node;
                 const typeLabel =
                     diagNode?.vendorName !== undefined ? `${baseType} (${diagNode.vendorName})` : baseType;
                 const suffix = device.networkName !== undefined ? `\n${device.networkName}` : '';
+                this.nodeIcons.set(device.id, isHighlighted =>
+                    createUnknownDeviceIconDataUrl(device.isRouter, isHighlighted),
+                );
                 graphNodes.push({
                     id: device.id,
                     label: `${typeLabel} [${device.extAddressHex.slice(-8)}]${suffix}`,
                     shape: 'image',
                     image: createUnknownDeviceIconDataUrl(device.isRouter),
-                    size: 20,
                     font: { color: darkMode ? '#e0e0e0' : '#333333' },
-                    title: `${typeLabel}\n${I18n.t('Extended Address')}: ${device.extAddressHex}\n${I18n.t('Seen by')}: ${device.seenBy.length}`,
+                    title: `${typeLabel}\n${I18n.t('Extended Address')}: ${device.extAddressHex}\n${I18n.t('Seen by')}: ${device.seenBy.length}${device.isRouter ? `\n${I18n.t(EXTERNAL_ALWAYS_ON_NOTE)}` : ''}`,
                     networkType: 'thread',
                     isUnknown: true,
                     hidden: shouldHide,
@@ -376,12 +373,14 @@ class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphSta
                     meshNode.childCount > 0
                         ? ` · ${meshNode.childCount} ${meshNode.childCount === 1 ? I18n.t('child') : I18n.t('children')}`
                         : '';
+                this.nodeIcons.set(meshNode.id, isHighlighted =>
+                    createUnknownDeviceIconDataUrl(meshNode.isRouter, isHighlighted),
+                );
                 graphNodes.push({
                     id: meshNode.id,
-                    label: `${meshNode.vendorName ?? I18n.t('Router')} (${idTail})${childSuffix}\n${meshNode.networkName}`,
+                    label: `${meshNode.vendorName ?? I18n.t('Mesh Extender')} (${idTail})${childSuffix}\n${meshNode.networkName}`,
                     shape: 'image',
                     image: createUnknownDeviceIconDataUrl(meshNode.isRouter),
-                    size: 20,
                     font: { color: darkMode ? '#e0e0e0' : '#333333' },
                     title: I18n.t(
                         'Inferred from Border Router diagnostics (Route64 / child table) and not commissioned to this fabric, so no device details are available.',
@@ -396,10 +395,7 @@ class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphSta
         // --- Build graph edges from edge pairs (worst-case signal per pair) ---
         const graphEdges: NetworkGraphEdge[] = [];
 
-        // Spring lengths (#945) are applied after the loop: the leaf penalty needs every node's
-        // final visible-link count.
-        const pairSprings: { edges: NetworkGraphEdge[]; nodeA: string; nodeB: string; baseLength: number }[] = [];
-        const linkCounts = new Map<string, number>();
+        const springPairs = new Array<ThreadSpringPair>();
 
         for (const pair of edgePairs.values()) {
             const edgesInPair: { conn: ThreadConnection; visEdge: NetworkGraphEdge; filterHidden: boolean }[] = [];
@@ -512,43 +508,29 @@ class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphSta
                 }
             }
 
-            if (edgesInPair.some(e => e.visEdge.hidden !== true)) {
-                // Count every visible link, LQI or not, so LQI-less peers don't look like leaves.
-                linkCounts.set(pair.nodeA, (linkCounts.get(pair.nodeA) ?? 0) + 1);
-                linkCounts.set(pair.nodeB, (linkCounts.get(pair.nodeB) ?? 0) + 1);
-
-                const liveLqis: number[] = [];
-                for (const e of edgesInPair) {
-                    if (e.conn.signalLevel === 'none') {
-                        continue;
-                    }
-                    liveLqis.push(e.conn.lqi);
-                }
-                if (liveLqis.length > 0) {
-                    const avgLqi = liveLqis.reduce((sum, lqi) => sum + lqi, 0) / liveLqis.length;
-                    pairSprings.push({
-                        edges: edgesInPair.map(e => e.visEdge),
-                        nodeA: pair.nodeA,
-                        nodeB: pair.nodeB,
-                        baseLength: lqiToEdgeLength(avgLqi),
-                    });
-                }
-            }
+            const liveLqis = edgesInPair.filter(e => e.conn.signalLevel !== 'none').map(e => e.conn.lqi);
+            springPairs.push({
+                nodeA: pair.nodeA,
+                nodeB: pair.nodeB,
+                edges: edgesInPair.map(e => e.visEdge),
+                avgLqi: liveLqis.length > 0 ? liveLqis.reduce((sum, lqi) => sum + lqi, 0) / liveLqis.length : undefined,
+            });
 
             for (const e of edgesInPair) {
                 graphEdges.push(e.visEdge);
             }
         }
 
-        for (const spring of pairSprings) {
-            const isLeafLink = linkCounts.get(spring.nodeA) === 1 || linkCounts.get(spring.nodeB) === 1;
-            const length = spring.baseLength + (isLeafLink ? LEAF_EDGE_LENGTH_PENALTY : 0);
-            for (const edge of spring.edges) {
-                edge.length = length;
-            }
+        const masses = applyThreadSprings(springPairs);
+        for (const node of graphNodes) {
+            node.mass = masses.get(node.id) ?? DEFAULT_NODE_MASS;
         }
 
         this.applyGraphData(graphNodes, graphEdges);
+    }
+
+    protected nodeIconUrl(nodeId: string, isHighlighted: boolean): string | undefined {
+        return this.nodeIcons.get(nodeId)?.(isHighlighted);
     }
 
     /**
@@ -563,7 +545,8 @@ class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphSta
         }
         const { nodes: allNodes, borderRouters } = this.props;
         const hideOfflineNodes = this.props.hideOfflineNodes ?? false;
-        const threadNodes = allNodes.filter(n => n.networkType === 'thread' && !(hideOfflineNodes && !n.isConnected));
+        const allThreadNodes = allNodes.filter(n => n.networkType === 'thread');
+        const threadNodes = allThreadNodes.filter(n => !(hideOfflineNodes && !n.isConnected));
 
         const normalized = normalizeExtendedAddressInput(trimmed);
         if (normalized) {
@@ -573,11 +556,19 @@ class ThreadGraph extends BaseNetworkGraph<ThreadGraphProps, BaseNetworkGraphSta
                     return node.nodeId;
                 }
             }
-            const extAddrMap = buildExtAddrMap(threadNodes);
-            const rloc16Map = buildRloc16Map(threadNodes);
-            const externalDevices = findUnknownDevices(threadNodes, extAddrMap, rloc16Map, borderRouters);
+            // Same external-device list as updateGraph, so a device the graph shows is also found here
+            const extAddrMap = buildExtAddrMap(allThreadNodes);
+            const rloc16Map = buildRloc16Map(allThreadNodes);
+            const externalDevices = findUnknownDevices(allThreadNodes, extAddrMap, rloc16Map, borderRouters);
+            const nodesById = new Map(allThreadNodes.map(node => [node.nodeId, node]));
             for (const device of externalDevices) {
-                if (device.extAddressHex === normalized) {
+                if (
+                    device.extAddressHex === normalized &&
+                    !shouldHideExternalDevice(device, nodesById, {
+                        diagnostics: this.threadDiagnostics,
+                        hideOfflineNodes,
+                    })
+                ) {
                     return device.id;
                 }
             }

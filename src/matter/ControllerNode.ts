@@ -400,19 +400,25 @@ class Controller implements GeneralNode {
                     // Query Thread mesh diagnostics from border routers (MeshCoP/CoAP or OTBR REST)
                     const force = message.force as boolean | undefined;
                     const extPanId = message.extPanId as string | undefined;
+                    const diagnostics = this.#threadDiagnostics;
                     if (extPanId) {
                         // Single-network form: always a batch or null (never an array)
-                        const batch = this.#threadDiagnostics
-                            ? await this.#threadDiagnostics.getOrFetch(extPanId, { force })
-                            : undefined;
-                        return { result: batch ? serializeBatch(batch) : null };
+                        const batch = diagnostics ? await diagnostics.getOrFetch(extPanId, { force }) : undefined;
+                        return {
+                            result:
+                                diagnostics && batch ? serializeBatch(batch, diagnostics.remainingTtl(batch)) : null,
+                        };
                     }
                     // All-networks form: always an array
-                    if (!this.#threadDiagnostics) {
+                    if (!diagnostics) {
                         return { result: [] };
                     }
-                    this.#threadDiagnostics.refreshAllKnown({ force });
-                    return { result: this.#threadDiagnostics.listCached().map(serializeBatch) };
+                    diagnostics.refreshAllKnown({ force });
+                    return {
+                        result: diagnostics
+                            .listCached()
+                            .map(batch => serializeBatch(batch, diagnostics.remainingTtl(batch))),
+                    };
                 }
             }
         } catch (error) {
@@ -1272,7 +1278,7 @@ class Controller implements GeneralNode {
             this.#threadDiagnostics = service;
             this.#observers.on(
                 service.events.batchUpdated,
-                this.#contained('Thread diagnostics', batch => this.#sendThreadDiagnosticsUpdate(batch)),
+                this.#contained('Thread diagnostics', batch => this.#sendThreadDiagnosticsUpdate(service, batch)),
             );
 
             if (threadDiagnosticsEnabled) {
@@ -1290,12 +1296,15 @@ class Controller implements GeneralNode {
         }
     }
 
-    #sendThreadDiagnosticsUpdate(batch: ThreadDiagnosticsBatch): void {
+    #sendThreadDiagnosticsUpdate(service: ThreadDiagnosticsService, batch: ThreadDiagnosticsBatch): void {
         if (this.#closing || this.#adapter.closing || !this.#adapter.shouldSendToGui) {
             return;
         }
         this.#adapter
-            .sendToGui({ command: 'threadDiagnosticsUpdate', threadDiagnostics: serializeBatch(batch) })
+            .sendToGui({
+                command: 'threadDiagnosticsUpdate',
+                threadDiagnostics: serializeBatch(batch, service.remainingTtl(batch)),
+            })
             .catch(error => this.#adapter.log.debug(`Error sending thread diagnostics update: ${error}`));
     }
 

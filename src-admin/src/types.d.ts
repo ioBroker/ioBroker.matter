@@ -562,6 +562,16 @@ export interface ThreadDiagnosticsBatch {
     nodes: ThreadDiagnosticsNode[];
     /** Set when the snapshot is partial or the query could not complete. */
     partialReason?: ThreadDiagnosticsPartialReason;
+    /**
+     * How long this batch stays current, in ms from when the backend sent it. Absent when it never
+     * expires, which is the case for a batch reporting a query that ended without data.
+     *
+     * Relative, not a deadline: the receiver measures it against its own clock from arrival, so a
+     * browser whose clock disagrees with the backend's neither discards a current batch nor keeps
+     * an expired one. Once it elapses the backend no longer serves this batch, and the UI must stop
+     * treating it as evidence.
+     */
+    expiresInMs?: number;
 }
 
 /**

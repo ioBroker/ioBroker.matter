@@ -17,18 +17,21 @@ import { createNodeIconDataUrl, createWiFiApIconDataUrl } from './NetworkIcons';
 import { I18n } from '@iobroker/gui-components';
 
 class WiFiGraph extends BaseNetworkGraph<BaseNetworkGraphProps, BaseNetworkGraphState> {
+    /** Icon factory per graph node id of the current graph, plain or selected variant. */
+    private readonly nodeIcons = new Map<string, (isHighlighted: boolean) => string>();
+
     // eslint-disable-next-line class-methods-use-this
     protected getPhysicsOptions(): Options['physics'] {
         // Override physics for star topology
         return {
             enabled: true,
-            solver: 'forceAtlas2Based',
-            forceAtlas2Based: {
-                gravitationalConstant: -120,
-                centralGravity: 0.003,
+            solver: 'barnesHut',
+            barnesHut: {
+                gravitationalConstant: -4000,
+                centralGravity: 0.2,
                 springLength: 100,
-                springConstant: 0.1,
-                damping: 0.4,
+                springConstant: 0.06,
+                damping: 0.15,
                 avoidOverlap: 0.8,
             },
             stabilization: {
@@ -46,6 +49,7 @@ class WiFiGraph extends BaseNetworkGraph<BaseNetworkGraphProps, BaseNetworkGraph
 
         // Clear stored edge colors since we're rebuilding the graph
         this.clearOriginalEdgeColors();
+        this.nodeIcons.clear();
 
         const { nodes: allNodes, darkMode } = this.props;
 
@@ -61,12 +65,13 @@ class WiFiGraph extends BaseNetworkGraph<BaseNetworkGraphProps, BaseNetworkGraph
         // Add access point nodes — full BSSID in the label so dual-band radios that differ only in
         // leading octets don't collapse into a single AP visually.
         for (const ap of accessPoints) {
+            const apId = `ap_${ap.bssid}`;
+            this.nodeIcons.set(apId, isHighlighted => createWiFiApIconDataUrl(isHighlighted));
             graphNodes.push({
-                id: `ap_${ap.bssid}`,
+                id: apId,
                 label: `AP ${ap.bssidFormatted}`,
                 shape: 'image',
                 image: createWiFiApIconDataUrl(),
-                size: 26,
                 font: { color: darkMode ? '#e0e0e0' : '#333333' },
                 title: `${I18n.t('Access Point')}\n${I18n.t('BSSID')}: ${ap.bssidFormatted}\n${I18n.t('Connected devices')}: ${ap.connectedNodes.length}`,
                 networkType: 'wifi',
@@ -81,13 +86,15 @@ class WiFiGraph extends BaseNetworkGraph<BaseNetworkGraphProps, BaseNetworkGraph
             const rssi = node.wifi?.rssi ?? null;
             const channel = node.wifi?.channel ?? null;
             const isOffline = !node.isConnected;
+            this.nodeIcons.set(node.nodeId, isHighlighted =>
+                createNodeIconDataUrl(node.deviceType, null, isOffline, isHighlighted),
+            );
 
             graphNodes.push({
                 id: node.nodeId,
                 label: node.name,
                 shape: 'image',
                 image: createNodeIconDataUrl(node.deviceType, null, isOffline),
-                size: 24,
                 font: { color: darkMode ? '#e0e0e0' : '#333333' },
                 title: `${node.name}\n${node.isConnected ? I18n.t('Connected') : I18n.t('Offline')}${rssi !== null ? `\nRSSI: ${rssi} dBm` : ''}${channel !== null ? `\n${I18n.t('Channel')}: ${channel}` : ''}\n${I18n.t('Security')}: ${securityType}\n${I18n.t('WiFi Version')}: ${wifiVersion}`,
                 networkType: 'wifi',
@@ -130,6 +137,10 @@ class WiFiGraph extends BaseNetworkGraph<BaseNetworkGraphProps, BaseNetworkGraph
         }
 
         this.applyGraphData(graphNodes, graphEdges);
+    }
+
+    protected nodeIconUrl(nodeId: string, isHighlighted: boolean): string | undefined {
+        return this.nodeIcons.get(nodeId)?.(isHighlighted);
     }
 }
 

@@ -82,7 +82,7 @@ export class CieToMatter extends GenericLightingDeviceToMatter {
             this.#matterEndpoint.eventsOf(IoBrokerEvents).colorXyControlled,
             async (x, y, transitionTime) => {
                 if (this.#ioBrokerDevice.hasTransitionTime() && typeof transitionTime === 'number') {
-                    await this.#ioBrokerDevice.setTransitionTime(transitionTime * 100);
+                    await this.#ioBrokerDevice.setTransitionTime(transitionTime);
                 }
 
                 await this.#ioBrokerDevice.setXy(this.asIoBrokerXOrY(x), this.asIoBrokerXOrY(y));

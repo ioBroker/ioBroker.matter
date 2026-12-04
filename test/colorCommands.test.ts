@@ -1,5 +1,16 @@
 import { expect } from 'chai';
-import { DeviceTypeId, type Endpoint, type Environment, LogLevel, Logger, ServerNode, VendorId } from '@matter/main';
+import {
+    DeviceTypeId,
+    type Duration,
+    type Endpoint,
+    type Environment,
+    FabricIndex,
+    LogLevel,
+    Logger,
+    Seconds,
+    ServerNode,
+    VendorId,
+} from '@matter/main';
 import { ColorControl } from '@matter/main/clusters';
 import { StateType, Types } from '@iobroker/type-detector';
 import DeviceFactory from '../src/lib/DeviceFactory';
@@ -227,6 +238,17 @@ async function invoke(endpoint: Endpoint, command: string, request: Record<strin
     await endpoint.act((agent: any) => agent.colorControl[command]({ ...NO_OPTIONS, ...request }));
 }
 
+/** Stores the current colour as the global scene of fabric 1, recalled over `transitionTime`. */
+async function storeGlobalScene(endpoint: Endpoint, transitionTime: Duration): Promise<void> {
+    await endpoint.act((agent: any) => {
+        const scenes = agent.scenesManagement;
+        scenes.storeGlobalScene(FabricIndex(1));
+        scenes.state.sceneTable = scenes.state.sceneTable.map((scene: { sceneId: number }) =>
+            scene.sceneId === 0 ? { ...scene, sceneTransitionTime: transitionTime } : scene,
+        );
+    });
+}
+
 /** Emits the event the colour control server sends for an xy command, with x and y in Matter units. */
 async function emitXyCommand(endpoint: Endpoint, x: number, y: number): Promise<void> {
     await endpoint.eventsOf(IoBrokerEvents).colorXyControlled.emit(x, y, 0);
@@ -337,7 +359,19 @@ describe('colour commands from a Matter controller to an ioBroker light', functi
             expect(await waitForWrite(adapter, 'CIE')).to.equal('[0.5,0.25]');
         });
 
-        it('sends one x/y pair per xy command, with the commanded x and y and the transition time', async () => {
+        it('writes the transition time of an xy colour command in milliseconds', async () => {
+            const { adapter, endpoint } = await mount(Types.cie, {
+                CIE: { type: 'string', val: '[0.3,0.3]' },
+                ON: { type: 'boolean', val: true },
+                TRANSITION_TIME: { type: 'number', val: 0 },
+            });
+
+            await invoke(endpoint, 'moveToColor', { colorX: 32768, colorY: 16384, transitionTime: 10 });
+
+            expect(await waitForWrite(adapter, 'TRANSITION_TIME')).to.equal(1000);
+        });
+
+        it('sends one x/y pair per xy command, with the commanded x and y and the transition time in ms', async () => {
             const { endpoint } = await mount(Types.cie, {
                 CIE: { type: 'string', val: '[0.3,0.3]' },
                 ON: { type: 'boolean', val: true },
@@ -352,7 +386,7 @@ describe('colour commands from a Matter controller to an ioBroker light', functi
             await invoke(endpoint, 'stepColor', { stepX: 1000, stepY: -1000, transitionTime: 5 });
             await settle();
 
-            expect(sent).to.deep.equal(['32768,16384,10', '20000,30000,0', '21000,29000,5']);
+            expect(sent).to.deep.equal(['32768,16384,1000', '20000,30000,0', '21000,29000,500']);
         });
 
         it('sets CurrentX and CurrentY at once only for an xy command without transition time', async () => {
@@ -433,6 +467,29 @@ describe('colour commands from a Matter controller to an ioBroker light', functi
             await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 250, transitionTime: 5 });
 
             expect(await waitForWrite(adapter, 'TRANSITION_TIME')).to.equal(500);
+        });
+
+        it('writes the transition time of a recalled colour temperature scene in milliseconds', async () => {
+            const { adapter, endpoint } = await mount(Types.cie, {
+                CIE: { type: 'string', val: '[0.3,0.3]' },
+                ON: { type: 'boolean', val: true },
+                TEMPERATURE: { type: 'number', val: 2700, min: 2000, max: 6500 },
+                TRANSITION_TIME: { type: 'number', val: 0 },
+            });
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 250, transitionTime: 0 });
+            await settle();
+            expect(colorControlState(endpoint).enhancedColorMode).to.equal(
+                ColorControl.EnhancedColorMode.ColorTemperatureMireds,
+            );
+            await storeGlobalScene(endpoint, Seconds(2));
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 400, transitionTime: 0 });
+            await settle();
+            adapter.written.clear();
+
+            await endpoint.act((agent: any) => agent.scenesManagement.recallGlobalScene(FabricIndex(1)));
+
+            expect(await waitForWrite(adapter, 'TRANSITION_TIME')).to.equal(2000);
+            expect(await waitForWrite(adapter, 'TEMPERATURE')).to.equal(4000);
         });
 
         it('limits the commanded colour temperature to the TEMPERATURE range at the low end', async () => {
@@ -548,6 +605,28 @@ describe('colour commands from a Matter controller to an ioBroker light', functi
 
     describe('HueAndRgbToMatter', () => {
         const HUE_180 = 127;
+
+        const commandsWithTransitionTime: [command: string, request: Record<string, unknown>][] = [
+            ['moveToHue', { hue: HUE_180, direction: ColorControl.Direction.Shortest, transitionTime: 10 }],
+            ['moveToSaturation', { saturation: 127, transitionTime: 10 }],
+            ['moveToHueAndSaturation', { hue: HUE_180, saturation: 127, transitionTime: 10 }],
+            ['moveToColor', { colorX: 20000, colorY: 20000, transitionTime: 10 }],
+        ];
+        for (const [command, request] of commandsWithTransitionTime) {
+            it(`writes the transition time of a ${command} command in milliseconds`, async () => {
+                const { adapter, endpoint } = await mount(Types.hue, {
+                    HUE: { type: 'number', val: 0, min: 0, max: 360 },
+                    SATURATION: { type: 'number', val: 100, min: 0, max: 100 },
+                    DIMMER: { type: 'number', val: 100, min: 0, max: 100 },
+                    ON: { type: 'boolean', val: true },
+                    TRANSITION_TIME: { type: 'number', val: 0 },
+                });
+
+                await invoke(endpoint, command, request);
+
+                expect(await waitForWrite(adapter, 'TRANSITION_TIME')).to.equal(1000);
+            });
+        }
 
         it('starts at 100 % when the DIMMER state has no value yet', async () => {
             const { endpoint } = await mount(Types.hue, {

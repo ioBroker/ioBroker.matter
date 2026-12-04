@@ -1,3 +1,4 @@
+import type { Duration } from '@matter/main';
 import { kelvinToMireds, miredsToKelvin } from '@matter/main/behaviors';
 import { ColorControl } from '@matter/main/clusters';
 import type { Ct } from '../../lib/devices/Ct';
@@ -83,15 +84,15 @@ export class ColorTemperatureMapping {
 
     /**
      * Writes a colour temperature that a controller sent (MoveToColorTemperature, MoveColorTemperature,
-     * StepColorTemperature) to a device with a TEMPERATURE state: first the transition time (1/10 s to ms) when the
+     * StepColorTemperature) to a device with a TEMPERATURE state: first the transition time in ms when the
      * device has a TRANSITION_TIME state, then the colour temperature in kelvin, limited to the declared range. The
      * kelvin limit is needed because the mireds round trip can end 1 K outside the range of the state.
      *
      * Throws when the device has no TEMPERATURE state; a light that may lack one uses {@link applyCommand}.
      */
-    async writeTemperature(mireds: number, transitionTime: number | null | undefined): Promise<void> {
+    async writeTemperature(mireds: number, transitionTime: Duration | null | undefined): Promise<void> {
         if (this.#device.hasTransitionTime() && typeof transitionTime === 'number') {
-            await this.#device.setTransitionTime(transitionTime * 100);
+            await this.#device.setTransitionTime(transitionTime);
         }
         await this.#device.setTemperature(
             this.#device.cropValue(miredsToKelvin(mireds), this.#minKelvin, this.#maxKelvin),
@@ -113,7 +114,7 @@ export class ColorTemperatureMapping {
      */
     async applyCommand(
         mireds: number,
-        transitionTime: number | null | undefined,
+        transitionTime: Duration | null | undefined,
         lightColorMode: NonTemperatureColorMode,
         setMatterState: (state: IgnoredColorTemperatureState) => Promise<void>,
     ): Promise<void> {

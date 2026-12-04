@@ -213,6 +213,8 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Matter levels are converted the same way for lights, speakers and pumps. Fixed Matter level 1 becoming 0 % (which turned dimmers off) and pump levels reported at the wrong scale
 * (@Apollon77) Ensure power (or mute) and level of lights, speakers and pumps work together in both directions: level 0 turns the device off, switching on restores the last level, and a speaker volume of 0 mutes
 * (@Apollon77) Fixed bridged lights staying on when a level command with on/off dims them to the minimum level
+* (@Apollon77) Updated matter.js to 0.18.2-alpha.0-20261204-cadd436a9
+* (@Apollon77) Fixed scenes on colour lights not restoring the xy colour and colour temperature; they now change over the scene's transition time
 * (@Apollon77) Updated the Thread and WiFi network graphs from matterjs-server: the graphs no longer keep rotating, dense Thread meshes spread apart, Thread roles use the Thread 1.4 names, and an external Thread device confirmed by Border Router diagnostics stays visible
 * (@Apollon77) Fixed pairing a device failing with "Thread operational dataset must not be empty" after the Thread dataset was cleared in the settings
 * (@Apollon77) Fixed a controller node failing completely when one of its endpoints reports no Descriptor data

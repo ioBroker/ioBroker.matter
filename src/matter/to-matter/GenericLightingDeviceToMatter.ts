@@ -137,7 +137,7 @@ export abstract class GenericLightingDeviceToMatter extends GenericElectricityDa
                     level,
                     async () => {
                         if (dimmable.hasTransitionTime() && transitionTime !== null && transitionTime !== undefined) {
-                            await dimmable.setTransitionTime(transitionTime * 100);
+                            await dimmable.setTransitionTime(transitionTime);
                         }
                     },
                     offAtMinLevel,

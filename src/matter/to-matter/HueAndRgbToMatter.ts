@@ -253,7 +253,7 @@ export class HueAndRgbToMatter extends GenericLightingDeviceToMatter {
                 const x = this.asIoBrokerXOrY(matterX);
                 const y = this.asIoBrokerXOrY(matterY);
                 if (this.#ioBrokerDevice.hasTransitionTime() && typeof transitionTime === 'number') {
-                    await this.#ioBrokerDevice.setTransitionTime(transitionTime * 100);
+                    await this.#ioBrokerDevice.setTransitionTime(transitionTime);
                 }
 
                 if (this.#ioBrokerDevice instanceof Hue) {
@@ -290,7 +290,7 @@ export class HueAndRgbToMatter extends GenericLightingDeviceToMatter {
             async (hue, transitionTime) => {
                 hue = (hue / 254) * 360;
                 if (this.#ioBrokerDevice.hasTransitionTime() && typeof transitionTime === 'number') {
-                    await this.#ioBrokerDevice.setTransitionTime(transitionTime * 100);
+                    await this.#ioBrokerDevice.setTransitionTime(transitionTime);
                 }
 
                 if (this.#ioBrokerDevice instanceof Hue) {
@@ -330,7 +330,7 @@ export class HueAndRgbToMatter extends GenericLightingDeviceToMatter {
             async (saturation, transitionTime) => {
                 saturation /= 254;
                 if (this.#ioBrokerDevice.hasTransitionTime() && typeof transitionTime === 'number') {
-                    await this.#ioBrokerDevice.setTransitionTime(transitionTime * 100);
+                    await this.#ioBrokerDevice.setTransitionTime(transitionTime);
                 }
 
                 if (this.#ioBrokerDevice instanceof Hue) {
@@ -381,7 +381,7 @@ export class HueAndRgbToMatter extends GenericLightingDeviceToMatter {
                 hue = (hue / 254) * 360;
 
                 if (this.#ioBrokerDevice.hasTransitionTime() && typeof transitionTime === 'number') {
-                    await this.#ioBrokerDevice.setTransitionTime(transitionTime * 100);
+                    await this.#ioBrokerDevice.setTransitionTime(transitionTime);
                 }
 
                 if (this.#ioBrokerDevice instanceof Hue) {

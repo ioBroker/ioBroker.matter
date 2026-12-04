@@ -1,4 +1,4 @@
-import { MaybePromise, type Behavior, type Transitions } from '@matter/main';
+import { MaybePromise, type Behavior, type Duration, type Transitions } from '@matter/main';
 import { ColorTemperatureLightRequirements, ExtendedColorLightRequirements } from '@matter/main/devices';
 import { IoBrokerEvents } from './IoBrokerEvents';
 import { ColorControl } from '@matter/main/clusters';
@@ -27,7 +27,7 @@ export class EventedColorTemperatureColorControlServer extends ColorTemperatureL
         );
     }
 
-    override moveToColorTemperatureLogic(targetMireds: number, transitionTime: number): MaybePromise {
+    override moveToColorTemperatureLogic(targetMireds: number, transitionTime: Duration): MaybePromise {
         this.internal.currentTransitionTime = transitionTime;
         return super.moveToColorTemperatureLogic(targetMireds, transitionTime);
     }
@@ -50,7 +50,7 @@ export class EventedColorTemperatureColorControlServer extends ColorTemperatureL
     override stepColorTemperatureLogic(
         stepMode: ColorControl.StepMode,
         stepSize: number,
-        transitionTime: number,
+        transitionTime: Duration,
         colorTemperatureMinimumMireds: number,
         colorTemperatureMaximumMireds: number,
     ): MaybePromise {
@@ -76,7 +76,7 @@ export class EventedColorTemperatureColorControlServer extends ColorTemperatureL
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace EventedColorTemperatureColorControlServer {
     export class Internal extends ColorTemperatureLightRequirements.ColorControlServer.Internal {
-        currentTransitionTime?: number | null;
+        currentTransitionTime?: Duration | null;
     }
 }
 
@@ -100,7 +100,7 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
         );
     }
 
-    override moveToColorTemperatureLogic(targetMireds: number, transitionTime: number): MaybePromise {
+    override moveToColorTemperatureLogic(targetMireds: number, transitionTime: Duration): MaybePromise {
         this.internal.currentTransitionTime = transitionTime;
         return super.moveToColorTemperatureLogic(targetMireds, transitionTime);
     }
@@ -123,7 +123,7 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
     override stepColorTemperatureLogic(
         stepMode: ColorControl.StepMode,
         stepSize: number,
-        transitionTime: number,
+        transitionTime: Duration,
         colorTemperatureMinimumMireds: number,
         colorTemperatureMaximumMireds: number,
     ): MaybePromise {
@@ -146,15 +146,15 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
     }
 
     /** The ioBroker device runs the transition, so it gets the target x and y together in one event. */
-    override moveToColorLogic(targetX: number, targetY: number, transitionTime: number): MaybePromise {
+    override moveToColorLogic(targetX: number, targetY: number, transitionTime: Duration): MaybePromise {
         return this.#controlXy(targetX, targetY, transitionTime);
     }
 
-    override stepColorLogic(stepX: number, stepY: number, transitionTime: number): MaybePromise {
+    override stepColorLogic(stepX: number, stepY: number, transitionTime: Duration): MaybePromise {
         return this.#controlXy(this.state.currentX + stepX, this.state.currentY + stepY, transitionTime);
     }
 
-    #controlXy(targetX: number, targetY: number, transitionTime: number): MaybePromise {
+    #controlXy(targetX: number, targetY: number, transitionTime: Duration): MaybePromise {
         const x = Math.min(Math.max(targetX, 0), MAX_CIE_XY_VALUE);
         const y = Math.min(Math.max(targetY, 0), MAX_CIE_XY_VALUE);
         if (transitionTime === 0) {
@@ -170,7 +170,7 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace EventedExtendedColorXyColorControlServer {
     export class Internal extends ExtendedColorLightRequirements.ColorControlServer.Internal {
-        currentTransitionTime?: number | null;
+        currentTransitionTime?: Duration | null;
     }
 }
 
@@ -223,7 +223,7 @@ export class EventedExtendedColorHueSaturationColorControlServer extends BaseHue
     override moveToHueLogic(
         targetHue: number,
         direction: ColorControl.Direction,
-        transitionTime: number,
+        transitionTime: Duration,
         isEnhancedHue: boolean,
     ): MaybePromise {
         this.internal.currentTransitionTime = transitionTime;
@@ -238,7 +238,7 @@ export class EventedExtendedColorHueSaturationColorControlServer extends BaseHue
     override stepHueLogic(
         stepMode: ColorControl.StepMode,
         stepSize: number,
-        transitionTime: number,
+        transitionTime: Duration,
         isEnhancedHue: boolean,
     ): MaybePromise {
         this.internal.currentTransitionTime = transitionTime;
@@ -253,7 +253,7 @@ export class EventedExtendedColorHueSaturationColorControlServer extends BaseHue
         );
     }
 
-    override moveToSaturationLogic(targetSaturation: number, transitionTime: number): MaybePromise {
+    override moveToSaturationLogic(targetSaturation: number, transitionTime: Duration): MaybePromise {
         this.internal.currentTransitionTime = transitionTime;
         return super.moveToSaturationLogic(targetSaturation, transitionTime);
     }
@@ -266,7 +266,7 @@ export class EventedExtendedColorHueSaturationColorControlServer extends BaseHue
     override stepSaturationLogic(
         stepMode: ColorControl.StepMode,
         stepSize: number,
-        transitionTime: number,
+        transitionTime: Duration,
     ): MaybePromise {
         this.internal.currentTransitionTime = transitionTime;
         return super.stepSaturationLogic(stepMode, stepSize, transitionTime);
@@ -275,7 +275,7 @@ export class EventedExtendedColorHueSaturationColorControlServer extends BaseHue
     override moveToHueAndSaturationLogic(
         targetHue: number,
         targetSaturation: number,
-        transitionTime: number,
+        transitionTime: Duration,
     ): MaybePromise {
         this.internal.blockEvents.set('hue', true);
         this.internal.blockEvents.set('saturation', true);

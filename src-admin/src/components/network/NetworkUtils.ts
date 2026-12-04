@@ -152,23 +152,6 @@ export function signalLevelToSignalColor(level: SignalLevel): SignalColor {
     }
 }
 
-/** Spring length per LQI stage, index = LQI 0..3 (OpenThread reports 0-3). */
-const LQI_EDGE_LENGTHS = [340, 270, 190, 100];
-
-/** Extra spring length for an edge on a node with a single link, pushing leaves outward. */
-export const LEAF_EDGE_LENGTH_PENALTY = 70;
-
-/** Map an averaged LQI to a physics spring length, interpolating between stages. */
-export function lqiToEdgeLength(avgLqi: number): number {
-    const clamped = Math.min(LQI_EDGE_LENGTHS.length - 1, Math.max(0, avgLqi));
-    const lower = Math.floor(clamped);
-    const upper = Math.ceil(clamped);
-    if (lower === upper) {
-        return LQI_EDGE_LENGTHS[lower];
-    }
-    return LQI_EDGE_LENGTHS[lower] + (LQI_EDGE_LENGTHS[upper] - LQI_EDGE_LENGTHS[lower]) * (clamped - lower);
-}
-
 /** RSSI (dBm) and spring-length bounds for the Wi-Fi star layout. */
 const RSSI_EDGE_LENGTH_BOUNDS = { strongRssi: -50, weakRssi: -90, strongLength: 90, weakLength: 260 };
 
@@ -188,9 +171,13 @@ export function getSignalColorFromNeighbor(neighbor: ThreadNeighborEntry): Signa
     return getSignalColorFromLqi(neighbor.lqi);
 }
 
-/** Strips trailing dot and `.local` suffix from an mDNS hostname for display. */
-export function stripMdnsHostname(hostname: string): string {
-    return hostname.replace(/\.$/, '').replace(/\.local$/i, '');
+/**
+ * mDNS host name as a display label: the trailing dot and a `.local` suffix are removed. Returns
+ * undefined when nothing is left to show, so callers keep reaching their next naming source
+ * instead of rendering a blank label.
+ */
+export function stripMdnsHostname(hostname: string | undefined): string | undefined {
+    return hostname?.replace(/\.$/, '').replace(/\.local$/i, '') || undefined;
 }
 
 /**
@@ -223,55 +210,6 @@ export function decodeMeshcopStateBitmap(hex: string | undefined): DecodedStateB
         bbrFunction: bbr ? (bbrIsPrimary ? 'primary' : 'secondary') : undefined,
         threadRoleValue: (value >> 9) & 0x3,
     };
-}
-
-/**
- * Snapshot of mDNS-discovered Thread Border Routers, keyed by uppercase 16-char xa hex so callers
- * can join against neighbor-table extended addresses normalized to the same casing.
- */
-export class BorderRouterStore {
-    #entries: ReadonlyMap<string, BorderRouterEntry> = new Map();
-    // Keyed by the uppercase 16-char extPanId hex so callers can join against
-    // BorderRouterEntry.extendedPanIdHex. Replaced (not mutated) on every update so React
-    // consumers passing this map as a prop detect the change via the `===` identity compare.
-    #diagnostics: ReadonlyMap<string, ThreadDiagnosticsBatch> = new Map();
-
-    get entries(): ReadonlyMap<string, BorderRouterEntry> {
-        return this.#entries;
-    }
-
-    get diagnostics(): ReadonlyMap<string, ThreadDiagnosticsBatch> {
-        return this.#diagnostics;
-    }
-
-    setFromList(list: BorderRouterEntry[]): void {
-        const next = new Map<string, BorderRouterEntry>();
-        for (const entry of list) {
-            next.set(entry.extAddressHex.toUpperCase(), entry);
-        }
-        this.#entries = next;
-    }
-
-    /** Replace the whole diagnostics map from a `controllerThreadDiagnostics` (no-filter) result. */
-    setDiagnosticsFromList(batches: ThreadDiagnosticsBatch[]): void {
-        const next = new Map<string, ThreadDiagnosticsBatch>();
-        for (const batch of batches) {
-            next.set(batch.extPanIdHex.toUpperCase(), batch);
-        }
-        this.#diagnostics = next;
-    }
-
-    /** Upsert a single batch (from a `threadDiagnosticsUpdate` event or a forced per-network refresh). */
-    applyBatch(batch: ThreadDiagnosticsBatch): void {
-        const next = new Map(this.#diagnostics);
-        next.set(batch.extPanIdHex.toUpperCase(), batch);
-        this.#diagnostics = next;
-    }
-
-    reset(): void {
-        this.#entries = new Map();
-        this.#diagnostics = new Map();
-    }
 }
 
 /**
@@ -522,9 +460,9 @@ export function getThreadRoleName(role: ThreadRoutingRole | number | null): stri
         case 3:
             return 'End Device';
         case 4:
-            return 'REED';
+            return 'Standby Mesh Extender';
         case 5:
-            return 'Router';
+            return 'Mesh Extender';
         case 6:
             return 'Leader';
         default:
@@ -1238,21 +1176,119 @@ export function findDiagnosticNodeByExtMac(
     return undefined;
 }
 
+/** A diagnostics node together with the batch that carried it. */
+export interface ThreadDiagnosticsRecord {
+    node: ThreadDiagnosticsNode;
+    batch: ThreadDiagnosticsBatch;
+}
+
+/**
+ * Whether a node can still confirm what it reported. An id with no commissioned node behind it
+ * cannot.
+ */
+export function isObserverOnline(nodes: ReadonlyMap<string, NetworkNodeData>, nodeId: string): boolean {
+    return nodes.get(nodeId)?.isConnected === true;
+}
+
+/**
+ * Find a diagnostics record that can vouch for an external device's existence, independently of
+ * the neighbor table that reported it. Ported from upstream (#1073).
+ *
+ * All batches are searched, because the first record carrying the address is not necessarily the
+ * one that qualifies: the same device can still appear in a batch for a network it has since
+ * left. A record qualifies when
+ *
+ * - its batch is complete: a `partialReason` marks a query still running or one that ended without
+ *   data, and neither is a full view of the network — an entry in it may already be out of date or
+ *   may be about to be superseded; and
+ * - its batch describes the device's own Thread network. A device whose observer reports no
+ *   extended PAN ID is never corroborated: the batches at hand cover only networks with a
+ *   discovered Border Router, so a lone record matching the address cannot establish that the
+ *   device is on that network rather than one nothing reports.
+ *
+ * Batch age is not judged here. The backend withholds a complete batch past its cache TTL, and the
+ * holder drops and refetches one when the lifetime the batch states
+ * ({@link ThreadDiagnosticsBatch.expiresInMs}) runs out, so what arrives here is current except for
+ * the gap between a lifetime elapsing and its holder acting on that.
+ */
+export function findCorroboratingDiagnostics(
+    batches: ReadonlyMap<string, ThreadDiagnosticsBatch>,
+    device: ThreadExternalDevice,
+): ThreadDiagnosticsRecord | undefined {
+    const deviceXp = device.extendedPanIdHex?.toUpperCase();
+    if (deviceXp === undefined) {
+        return undefined;
+    }
+    const target = device.extAddressHex.toUpperCase();
+
+    for (const batch of batches.values()) {
+        if (batch.partialReason !== undefined || batch.extPanIdHex.toUpperCase() !== deviceXp) {
+            continue;
+        }
+        for (const node of batch.nodes) {
+            if (node.extMacAddress?.toUpperCase() === target) {
+                return { node, batch };
+            }
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Decide whether an external Thread device should be omitted from the topology graph. Ported from
+ * upstream (#1073).
+ *
+ * Unknown externals are pure neighbor-table inference, so two stale-cache signatures are
+ * filtered regardless of the offline-nodes toggle: every observer is offline (the entry can
+ * no longer be re-confirmed), or a single observer that has other neighbors reports it (a
+ * single-source ghost from a node that is clearly otherwise reachable).
+ *
+ * Both filters are lifted for a device with evidence from a source other than the observer's
+ * cached neighbor table: a Border Router (mDNS), or a diagnostics record accepted by
+ * {@link findCorroboratingDiagnostics}. Such a device follows the user's offline-nodes toggle
+ * like any commissioned node.
+ *
+ * `nodes` must hold all Thread nodes by node id, offline ones included, so an offline observer is
+ * recognised as offline instead of as missing.
+ */
+export function shouldHideExternalDevice(
+    device: ThreadExternalDevice,
+    nodes: ReadonlyMap<string, NetworkNodeData>,
+    options: { diagnostics?: ReadonlyMap<string, ThreadDiagnosticsBatch>; hideOfflineNodes: boolean },
+): boolean {
+    const hasOnlineObserver = device.seenBy.some(nodeId => isObserverOnline(nodes, nodeId));
+
+    const corroborated =
+        options.diagnostics !== undefined && findCorroboratingDiagnostics(options.diagnostics, device) !== undefined;
+    if (device.kind === 'br' || corroborated) {
+        return options.hideOfflineNodes && !hasOnlineObserver;
+    }
+
+    if (!hasOnlineObserver) {
+        return true;
+    }
+    if (device.seenBy.length !== 1) {
+        return false;
+    }
+    const observer = nodes.get(device.seenBy[0]);
+    return (observer?.thread?.neighborTable?.length ?? 0) > 1;
+}
+
 /**
  * Tooltip-friendly long form of {@link getThreadRoleName}. Ported from upstream (#861).
  */
 export function getThreadRoleDescription(role: ThreadRoutingRole | number | null): string {
     switch (role) {
         case 2:
-            return 'Sleepy End Device: keeps its radio off while idle to save battery and reaches the mesh only through a parent router. The links shown for it can include stale router-table entries for Thread addresses it no longer uses.';
+            return 'Sleepy End Device: keeps its radio off while idle to save battery and reaches the mesh only through a parent Mesh Extender. The links shown for it can include stale route-table entries for Thread addresses it no longer uses.';
         case 3:
-            return 'End Device: a leaf node that reaches the mesh through a parent router and does not route for other nodes. The links shown for it can include stale router-table entries for old or unused Thread addresses.';
+            return 'End Device: a leaf node that reaches the mesh through a parent Mesh Extender and does not route for other nodes. The links shown for it can include stale route-table entries for old or unused Thread addresses.';
         case 4:
-            return 'REED (Router-Eligible End Device): currently acts as an end device but can be promoted to a full Router when the mesh needs more routing capacity.';
+            return 'Standby Mesh Extender (formerly REED): currently acts as an end device but the Leader can promote it to an active Mesh Extender when the mesh needs more routing capacity.';
         case 5:
-            return 'Router: forwards traffic for other nodes in the Thread mesh.';
+            return 'Mesh Extender (formerly Router): forwards traffic for other nodes and takes part in the Thread mesh routing topology.';
         case 6:
-            return 'Leader: the elected node that manages router assignments for the Thread network.';
+            return 'Leader: the elected node that manages Mesh Extender assignments for the Thread network.';
         case 0:
         case 1:
             return 'Thread routing role is unassigned or unspecified.';
@@ -1271,6 +1307,13 @@ export const EXTERNAL_THREAD_DEVICE_CASES = [
     'a Border Router whose Thread radio MAC differs from its MeshCoP border-agent ID (common with Apple and Aqara)',
     'a stale neighbor entry for a device that has left',
 ] as const;
+
+/**
+ * `isRouter` for an external neighbor is only `rxOnWhenIdle` from the neighbor table, which a
+ * Minimal End Device can also set, so the UI reports receiver state rather than a routing role.
+ */
+export const EXTERNAL_ALWAYS_ON_NOTE =
+    '"Always-on" means the neighbor advertised rx-on-when-idle, so it does not sleep between transmissions. Such a device is often a mains-powered Mesh Extender, but a Minimal End Device also keeps its receiver on and cannot route, so neither the routing role nor the power source is confirmed.';
 
 export const DIAGNOSTIC_MESH_NODE_EXPLANATION =
     'Inferred from Border Router diagnostics (Route64 / child table) and not commissioned to this fabric, so no device details are available.';

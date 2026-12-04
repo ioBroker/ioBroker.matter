@@ -267,4 +267,6 @@ export interface ThreadDiagnosticsBatch {
     source: 'meshcop' | 'otbr-rest' | 'none';
     nodes: ThreadDiagnosticsNode[];
     partialReason?: ThreadDiagnosticsPartialReason;
+    /** Remaining lifetime in ms from when the batch was sent; absent when it never expires. */
+    expiresInMs?: number;
 }

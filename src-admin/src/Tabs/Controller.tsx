@@ -40,6 +40,7 @@ import {
     type BorderRouterEntry,
     type ThreadDiagnosticsBatch,
 } from '../components/network';
+import { MAX_TIMEOUT_MS, monotonicNow, ThreadDiagnosticsExpiry } from '../components/network/ThreadDiagnosticsExpiry';
 
 /**
  * Validates that an object conforms to the NetworkGraphData structure
@@ -50,6 +51,18 @@ function isNetworkGraphData(data: unknown): data is NetworkGraphData {
     }
     const obj = data as Record<string, unknown>;
     return Array.isArray(obj.nodes) && typeof obj.timestamp === 'number';
+}
+
+function isThreadDiagnosticsBatch(value: unknown): value is ThreadDiagnosticsBatch {
+    return (
+        !!value &&
+        typeof value === 'object' &&
+        'extPanIdHex' in value &&
+        typeof value.extPanIdHex === 'string' &&
+        value.extPanIdHex !== '' &&
+        'nodes' in value &&
+        Array.isArray(value.nodes)
+    );
 }
 
 function isIcdMode(value: unknown): value is IcdMode {
@@ -166,6 +179,12 @@ class Controller extends Component<ComponentProps, ComponentState> {
     private readonly refDeviceManager: React.RefObject<DeviceManager | null> = React.createRef();
 
     private onDiscoveryMessageHandler: ((device: CommissionableDevice) => void) | null = null;
+
+    private readonly diagnosticsExpiry = new ThreadDiagnosticsExpiry();
+
+    private diagnosticsExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    private unmounted = false;
 
     constructor(props: ComponentProps) {
         super(props);
@@ -294,6 +313,8 @@ class Controller extends Component<ComponentProps, ComponentState> {
     };
 
     async componentWillUnmount(): Promise<void> {
+        this.unmounted = true;
+        this.clearDiagnosticsExpiryTimer();
         this.props.registerMessageHandler(null);
         await this.props.socket.unsubscribeObject(`matter.${this.props.instance}.controller.*`, this.onObjectChange);
         this.props.socket.unsubscribeState(`matter.${this.props.instance}.controller.*`, this.onStateChange);
@@ -324,15 +345,9 @@ class Controller extends Component<ComponentProps, ComponentState> {
                 this.setState({ networkGraphData: message.networkGraphData });
             }
         } else if (message?.command === 'threadDiagnosticsUpdate') {
-            // Upsert a single pushed batch (keyed by uppercase extPanId hex). Replace the Map so
-            // the new reference propagates to the dialog/graph via prop identity change.
             const batch = message.threadDiagnostics;
-            if (batch?.extPanIdHex) {
-                this.setState(prev => {
-                    const next = new Map(prev.networkThreadDiagnostics);
-                    next.set(batch.extPanIdHex.toUpperCase(), batch);
-                    return { networkThreadDiagnostics: next };
-                });
+            if (isThreadDiagnosticsBatch(batch)) {
+                this.upsertThreadDiagnostics([batch]);
             }
         } else {
             console.log(`Unknown update: ${JSON.stringify(message)}`);
@@ -587,6 +602,8 @@ class Controller extends Component<ComponentProps, ComponentState> {
      * Load network graph data from backend
      */
     loadNetworkGraphData = async (): Promise<void> => {
+        // Batches can run out while the dialog is closed and no timer watches them
+        this.pruneExpiredThreadDiagnostics();
         try {
             this.setState({ networkGraphError: null });
             const result = await this.props.socket.sendTo(
@@ -623,31 +640,107 @@ class Controller extends Component<ComponentProps, ComponentState> {
             console.error('Failed to load Thread border routers:', error);
         }
 
-        // Thread BR netdiag is a best-effort feature; a failure (older server, transient error)
-        // must never block the graph. Seed the whole diagnostics map (no extPanId filter).
+        await this.loadThreadDiagnostics();
+    };
+
+    /**
+     * Seed the whole diagnostics map (no extPanId filter). Thread BR netdiag is a best-effort
+     * feature; a failure (older backend, transient error) must never block the graph.
+     */
+    loadThreadDiagnostics = async (): Promise<void> => {
+        // Drop and reschedule before asking: spent evidence must not keep vouching, and the other
+        // batches must keep expiring, while a stalled command never settles.
+        this.pruneExpiredThreadDiagnostics();
+        this.scheduleDiagnosticsExpiry();
         try {
             const diagResult = await this.props.socket.sendTo(
                 `matter.${this.props.instance}`,
                 'controllerThreadDiagnostics',
                 {},
             );
-            if (diagResult?.result && Array.isArray(diagResult.result)) {
-                const seed = diagResult.result as ThreadDiagnosticsBatch[];
-                // Merge onto prev, not replace: a live threadDiagnosticsUpdate push may land during the await.
-                this.setState(prev => {
-                    const next = new Map(prev.networkThreadDiagnostics);
-                    for (const batch of seed) {
-                        if (batch?.extPanIdHex) {
-                            next.set(batch.extPanIdHex.toUpperCase(), batch);
-                        }
-                    }
-                    return { networkThreadDiagnostics: next };
-                });
+            if (Array.isArray(diagResult?.result)) {
+                // Merged onto the held map, not replacing it: a live threadDiagnosticsUpdate push may land during the await.
+                this.upsertThreadDiagnostics(diagResult.result.filter(isThreadDiagnosticsBatch));
             }
         } catch (error) {
             console.error('Failed to load Thread diagnostics:', error);
         }
+        this.scheduleDiagnosticsExpiry();
     };
+
+    /**
+     * Store batches keyed by uppercase extPanId hex and record their lifetimes. The map is replaced,
+     * not mutated, so the new reference reaches the dialog/graph as a prop identity change.
+     */
+    upsertThreadDiagnostics(batches: ThreadDiagnosticsBatch[]): void {
+        if (batches.length === 0) {
+            return;
+        }
+        const now = monotonicNow();
+        for (const batch of batches) {
+            this.diagnosticsExpiry.track(batch, now);
+        }
+        this.setState(prev => {
+            const next = new Map(prev.networkThreadDiagnostics);
+            for (const batch of batches) {
+                next.set(batch.extPanIdHex.toUpperCase(), batch);
+            }
+            return { networkThreadDiagnostics: next };
+        });
+        this.scheduleDiagnosticsExpiry();
+    }
+
+    /** Drop every held batch whose stated lifetime has run out. */
+    pruneExpiredThreadDiagnostics(): void {
+        const expired = this.diagnosticsExpiry.takeExpired();
+        if (expired.length === 0) {
+            return;
+        }
+        this.setState(prev => {
+            const next = new Map(prev.networkThreadDiagnostics);
+            for (const key of expired) {
+                next.delete(key);
+            }
+            return { networkThreadDiagnostics: next };
+        });
+    }
+
+    clearDiagnosticsExpiryTimer(): void {
+        if (this.diagnosticsExpiryTimer !== undefined) {
+            clearTimeout(this.diagnosticsExpiryTimer);
+            this.diagnosticsExpiryTimer = undefined;
+        }
+    }
+
+    /**
+     * Drop and refetch when the next held batch runs out of lifetime.
+     *
+     * A batch that stops being current produces no event, so nothing else would notice. The drop
+     * stops spent evidence vouching for anything; the refetch starts a new collection, whose batches
+     * arrive as `threadDiagnosticsUpdate` pushes for a network that still reports. Dropping alone
+     * would empty a graph left open past the TTL with nothing to refill it.
+     *
+     * Runs only while the Thread graph is open: pushes keep arriving while the dialog is closed or
+     * shows WiFi, and nothing there needs a current batch.
+     */
+    scheduleDiagnosticsExpiry(): void {
+        this.clearDiagnosticsExpiryTimer();
+        if (this.unmounted || this.state.networkGraphDialogType !== 'thread') {
+            return;
+        }
+        const nextAt = this.diagnosticsExpiry.nextExpiryAt;
+        if (nextAt === undefined) {
+            return;
+        }
+        const delay = Math.min(Math.max(0, nextAt - monotonicNow()), MAX_TIMEOUT_MS);
+        this.diagnosticsExpiryTimer = setTimeout(() => {
+            this.diagnosticsExpiryTimer = undefined;
+            if (this.state.networkGraphDialogType !== 'thread') {
+                return;
+            }
+            void this.loadThreadDiagnostics();
+        }, delay);
+    }
 
     /**
      * Looks up a paired node's ICD operating mode from the live-synced controller states, for the
@@ -668,13 +761,9 @@ class Controller extends Component<ComponentProps, ComponentState> {
                 'controllerThreadDiagnostics',
                 { extPanId, force: true },
             );
-            const batch = result?.result as ThreadDiagnosticsBatch | null | undefined;
-            if (batch?.extPanIdHex) {
-                this.setState(prev => {
-                    const next = new Map(prev.networkThreadDiagnostics);
-                    next.set(batch.extPanIdHex.toUpperCase(), batch);
-                    return { networkThreadDiagnostics: next };
-                });
+            const batch: unknown = result?.result;
+            if (isThreadDiagnosticsBatch(batch)) {
+                this.upsertThreadDiagnostics([batch]);
             }
         } catch (error) {
             console.error('Failed to refresh Thread diagnostics:', error);
@@ -708,7 +797,10 @@ class Controller extends Component<ComponentProps, ComponentState> {
                 open={this.state.networkGraphDialogType !== null}
                 data={this.state.networkGraphData}
                 error={this.state.networkGraphError}
-                onClose={() => this.setState({ networkGraphDialogType: null, networkGraphError: null })}
+                onClose={() => {
+                    this.clearDiagnosticsExpiryTimer();
+                    this.setState({ networkGraphDialogType: null, networkGraphError: null });
+                }}
                 onRefresh={this.loadNetworkGraphData}
                 onUpdateConnections={this.updateNetworkConnections}
                 darkMode={this.props.themeType === 'dark'}

@@ -32,8 +32,8 @@ abstract class BaseNetworkGraph<
     protected resizeObserver?: ResizeObserver;
     /** Store original edge colors for restoration after highlighting */
     private originalEdgeColors: Map<string, { color: string; highlight: string }> = new Map();
-    /** Store original node sizes for restoration after highlighting */
-    private originalNodeSizes: Map<string, number> = new Map();
+    /** Node currently drawn with its selected icon variant; set only through `setIconHighlight` */
+    private highlightedNodeId: string | null = null;
     /** Timer for auto-freeze feature */
     private autoFreezeTimer?: ReturnType<typeof setTimeout>;
     /** Whether auto-freeze has already been applied (to avoid re-freezing after user unfreezes) */
@@ -173,13 +173,16 @@ abstract class BaseNetworkGraph<
     protected getPhysicsOptions(): Options['physics'] {
         return {
             enabled: true,
-            solver: 'forceAtlas2Based',
-            forceAtlas2Based: {
-                gravitationalConstant: -70,
-                centralGravity: 0.005,
+            // barnesHut's avoidOverlap uses only the receiving node's radius, so all nodes must keep the same size or
+            // the layout drifts. forceAtlas2Based scales repulsion by the receiving node's degree and rotates forever
+            // (visjs/vis-network#2193).
+            solver: 'barnesHut',
+            barnesHut: {
+                gravitationalConstant: -3000,
+                centralGravity: 0.3,
                 springLength: 130,
-                springConstant: 0.08,
-                damping: 0.4,
+                springConstant: 0.04,
+                damping: 0.15,
                 avoidOverlap: 0.6,
             },
             stabilization: {
@@ -201,7 +204,8 @@ abstract class BaseNetworkGraph<
 
     protected handleExternalSelection(): void {
         const { selectedNodeId } = this.props;
-        if (selectedNodeId) {
+        // vis-network throws on selectNodes() with an id that is not in the graph
+        if (selectedNodeId && this.nodesDataSet?.get(selectedNodeId)) {
             this.network?.selectNodes([selectedNodeId]);
             this.highlightConnections(selectedNodeId);
         } else {
@@ -235,14 +239,6 @@ abstract class BaseNetworkGraph<
             }
         }
 
-        // Store original node sizes FIRST before any modifications (only if not already stored)
-        for (const node of allNodes) {
-            const nodeIdStr = String(node.id);
-            if (!this.originalNodeSizes.has(nodeIdStr)) {
-                this.originalNodeSizes.set(nodeIdStr, node.size ?? 14);
-            }
-        }
-
         // Update edges - connected edges keep original color, others get dimmed
         const edgeUpdates = allEdges.map(edge => {
             const isConnected = connectedEdges.includes(edge.id);
@@ -257,24 +253,10 @@ abstract class BaseNetworkGraph<
         });
         this.edgesDataSet.update(edgeUpdates);
 
-        // Update nodes - use proportional scaling based on original size
         const nodeUpdates = allNodes.map(node => {
             const isConnected = connectedNodeSet.has(node.id);
-            const originalSize = this.originalNodeSizes.get(String(node.id)) ?? node.size ?? 14;
-            let newSize: number;
-            if (node.id === nodeId) {
-                // Selected node: slight increase (+3)
-                newSize = originalSize + 3;
-            } else if (isConnected) {
-                // Connected nodes: small increase (+1)
-                newSize = originalSize + 1;
-            } else {
-                // Non-connected nodes: slight decrease (-2)
-                newSize = Math.max(originalSize - 2, 8);
-            }
             return {
                 id: node.id,
-                size: newSize,
                 font: {
                     color: isConnected
                         ? this.props.darkMode
@@ -287,6 +269,8 @@ abstract class BaseNetworkGraph<
             };
         });
         this.nodesDataSet.update(nodeUpdates);
+
+        this.setIconHighlight(String(nodeId));
     }
 
     protected clearHighlights(): void {
@@ -294,49 +278,92 @@ abstract class BaseNetworkGraph<
             return;
         }
 
-        const allEdges = this.edgesDataSet.get();
-        const allNodes = this.nodesDataSet.get();
-        const fallbackColor = { color: '#999999', highlight: '#999999' };
-
-        // Reset edges to original colors
-        const edgeUpdates = allEdges.map(edge => {
-            const originalColor = this.originalEdgeColors.get(String(edge.id)) ?? fallbackColor;
-            return {
-                id: edge.id,
-                width: 2,
-                color: originalColor,
-            };
-        });
+        // Edges without a stored color were built after the last highlight and are already in their base state
+        const edgeUpdates = new Array<Partial<NetworkGraphEdge> & { id: string }>();
+        for (const [id, color] of this.originalEdgeColors) {
+            if (this.edgesDataSet.get(id)) {
+                edgeUpdates.push({ id, width: 2, color });
+            }
+        }
         this.edgesDataSet.update(edgeUpdates);
 
-        // Reset nodes to original sizes
-        const nodeUpdates = allNodes.map(node => {
-            const originalSize = this.originalNodeSizes.get(String(node.id)) ?? node.size ?? 14;
-            return {
-                id: node.id,
-                size: originalSize,
-                font: {
-                    color: this.props.darkMode ? '#e0e0e0' : '#333333',
-                },
-            };
-        });
+        const nodeUpdates = this.nodesDataSet.get().map(node => ({
+            id: node.id,
+            font: {
+                color: this.props.darkMode ? '#e0e0e0' : '#333333',
+            },
+        }));
         this.nodesDataSet.update(nodeUpdates);
+
+        this.setIconHighlight(null);
     }
 
     /**
-     * Clear stored edge colors and node sizes when graph is updated (nodes/edges are recreated).
+     * Icon of a node in its plain or selected variant, or undefined when the graph cannot draw it.
+     * `updateGraph` builds every node with its plain icon; the selected variant is set only through
+     * `setIconHighlight`.
+     */
+    protected abstract nodeIconUrl(nodeId: string, isHighlighted: boolean): string | undefined;
+
+    /**
+     * Draws `nodeId` with its selected icon and the previously selected node with its plain icon.
+     * `null` only resets the previous node.
+     */
+    private setIconHighlight(nodeId: string | null): void {
+        const previous = this.highlightedNodeId;
+        if (previous !== null && previous !== nodeId) {
+            this.applyNodeIcon(previous, false);
+        }
+        this.highlightedNodeId = nodeId;
+        if (nodeId !== null) {
+            this.applyNodeIcon(nodeId, true);
+        }
+    }
+
+    private applyNodeIcon(nodeId: string, isHighlighted: boolean): void {
+        // DataSet.update() adds unknown ids, so a node that is not in the graph must be skipped
+        if (!this.nodesDataSet?.get(nodeId)) {
+            return;
+        }
+        const image = this.nodeIconUrl(nodeId, isHighlighted);
+        if (image !== undefined) {
+            this.nodesDataSet.update({ id: nodeId, image });
+        }
+    }
+
+    /**
+     * Applies the current selection to a rebuilt graph, once the datasets hold the new graph, also when the graph is
+     * empty. When the selected node is no longer in the graph, the selection is dropped and `onNodeSelect` is called
+     * with `null`, because vis-network removes the node without a deselect event.
+     */
+    private reapplySelection(): void {
+        const { selectedNodeId } = this.props;
+        if (!selectedNodeId) {
+            return;
+        }
+        if (this.nodesDataSet?.get(selectedNodeId)) {
+            this.highlightConnections(selectedNodeId);
+            return;
+        }
+        this.network?.unselectAll();
+        this.clearHighlights();
+        this.props.onNodeSelect?.(null);
+    }
+
+    /**
+     * Clear stored edge colors when graph is updated (nodes/edges are recreated).
      * Call this at the beginning of updateGraph() in subclasses.
      */
     // eslint-disable-next-line react/no-unused-class-component-methods
     protected clearOriginalEdgeColors(): void {
         this.originalEdgeColors.clear();
-        this.originalNodeSizes.clear();
     }
 
     /**
      * Diff-apply nodes/edges into the DataSets instead of clear()+add(): existing items keep their
      * vis-tracked positions, so a data refresh (e.g. a threadDiagnosticsUpdate push) doesn't restart
      * physics or make the graph jump in from the center. Only new ids are placed; dropped ids removed.
+     * Ends by re-applying the current selection to the new graph.
      */
     // eslint-disable-next-line react/no-unused-class-component-methods
     protected applyGraphData(nodes: NetworkGraphNode[], edges: NetworkGraphEdge[]): void {
@@ -356,6 +383,8 @@ abstract class BaseNetworkGraph<
         }
         this.nodesDataSet.update(nodes);
         this.edgesDataSet.update(edges);
+
+        this.reapplySelection();
     }
 
     protected updateTheme(): void {

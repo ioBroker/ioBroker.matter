@@ -285,14 +285,14 @@ interface RoleBadge {
 
 /**
  * Corner badge marking a node's Thread RoutingRole (attr 0/53/1), overlaid on the device icon.
- * Leader is the high-signal exception (crown); routers and end devices use lower-key glyphs.
+ * Leader is the high-signal exception (crown); Mesh Extenders and end devices use lower-key glyphs.
  * Unassigned/Unspecified/unknown roles get no badge.
  */
 const THREAD_ROLE_BADGES: Record<number, RoleBadge> = {
     2: { iconPath: mdiSleep, color: COLOR_ROLE_ENDDEVICE }, // Sleepy End Device
     3: { iconPath: mdiCircleMedium, color: COLOR_ROLE_ENDDEVICE }, // End Device
-    4: { iconPath: mdiCircleMedium, color: COLOR_ROLE_REED }, // REED
-    5: { iconPath: mdiSwapHorizontal, color: COLOR_ROLE_ROUTER }, // Router
+    4: { iconPath: mdiCircleMedium, color: COLOR_ROLE_REED }, // Standby Mesh Extender (REED)
+    5: { iconPath: mdiSwapHorizontal, color: COLOR_ROLE_ROUTER }, // Mesh Extender
     6: { iconPath: mdiCrown, color: COLOR_ROLE_LEADER }, // Leader
 };
 

@@ -1,7 +1,7 @@
 // Ported from matter-js/matterjs-server (@matter-server/ws-controller), Apache-2.0,
 // Copyright 2025-2026 Open Home Foundation.
 
-import { Bytes } from '@matter/main';
+import { Bytes, type Duration, Millis } from '@matter/main';
 import type { DiagnosticResponse } from '@matter/thread-br-client';
 import type {
     ThreadDiagnosticsBatch as ThreadDiagnosticsBatchWire,
@@ -128,8 +128,12 @@ function serializeNode(r: DiagnosticResponse): ThreadDiagnosticsNodeWire {
     return out;
 }
 
-/** Convert an internal (raw `Bytes`) diagnostics batch into the JSON-safe wire shape sent to the UI. */
-export function serializeBatch(batch: ThreadDiagnosticsBatch): ThreadDiagnosticsBatchWire {
+/**
+ * Convert an internal (raw `Bytes`) diagnostics batch into the JSON-safe wire shape sent to the UI.
+ * `expiresIn` is the batch's remaining lifetime (`ThreadDiagnosticsService.remainingTtl`); omit it for a
+ * batch that never expires.
+ */
+export function serializeBatch(batch: ThreadDiagnosticsBatch, expiresIn?: Duration): ThreadDiagnosticsBatchWire {
     const wire: ThreadDiagnosticsBatchWire = {
         extPanIdHex: batch.extPanIdHex.toUpperCase(),
         networkName: batch.networkName,
@@ -139,6 +143,9 @@ export function serializeBatch(batch: ThreadDiagnosticsBatch): ThreadDiagnostics
     };
     if (batch.partialReason !== undefined) {
         wire.partialReason = batch.partialReason;
+    }
+    if (expiresIn !== undefined) {
+        wire.expiresInMs = Millis.of(expiresIn);
     }
     return wire;
 }

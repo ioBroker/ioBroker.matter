@@ -67,6 +67,7 @@ import {
     getThreadRoleDescription,
     findDiagnosticNodeByExtMac,
     formatThreadDiagnosticsPartialReason,
+    EXTERNAL_ALWAYS_ON_NOTE,
 } from './NetworkUtils';
 import ThreadGraph from './ThreadGraph';
 import WiFiGraph from './WiFiGraph';
@@ -329,8 +330,9 @@ class NetworkGraphDialog extends React.Component<NetworkGraphDialogProps, Networ
         if (br.modelName) {
             rows.push({ label: I18n.t('Model'), value: br.modelName });
         }
-        if (br.hostname) {
-            rows.push({ label: I18n.t('Hostname'), value: stripMdnsHostname(br.hostname) });
+        const hostname = stripMdnsHostname(br.hostname);
+        if (hostname !== undefined) {
+            rows.push({ label: I18n.t('Hostname'), value: hostname });
         }
         if (br.threadVersion) {
             rows.push({ label: I18n.t('Thread Version'), value: `Thread ${br.threadVersion}` });
@@ -447,6 +449,14 @@ class NetworkGraphDialog extends React.Component<NetworkGraphDialogProps, Networ
                             <strong>{I18n.t('Seen by')}:</strong> {observerNames.join(', ')}
                         </Typography>
                     )}
+                    {device.kind === 'unknown' && device.isRouter && (
+                        <Typography
+                            variant="caption"
+                            sx={{ color: 'text.secondary' }}
+                        >
+                            {I18n.t(EXTERNAL_ALWAYS_ON_NOTE)}
+                        </Typography>
+                    )}
                 </Box>
                 {device.kind === 'br' && this.renderBorderRouterDiagnostics(device)}
             </>
@@ -512,7 +522,7 @@ class NetworkGraphDialog extends React.Component<NetworkGraphDialogProps, Networ
         }
         rows.push({ label: I18n.t('Updated'), value: collected });
         if (routerCount > 0) {
-            rows.push({ label: I18n.t('Routers'), value: routerCount });
+            rows.push({ label: I18n.t('Mesh Extenders'), value: routerCount });
         }
         if (brNode?.leaderData !== undefined) {
             rows.push({ label: I18n.t('Leader router id'), value: brNode.leaderData.leaderRouterId });
@@ -789,7 +799,7 @@ class NetworkGraphDialog extends React.Component<NetworkGraphDialogProps, Networ
                         </Box>
                         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
                             <Box sx={{ width: 10, height: 10, borderRadius: '50%', backgroundColor: '#1E88E5' }} />
-                            <Typography variant="caption">{I18n.t('Router')}</Typography>
+                            <Typography variant="caption">{I18n.t('Mesh Extender')}</Typography>
                         </Box>
                         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
                             <Box sx={{ width: 10, height: 10, borderRadius: '50%', backgroundColor: '#4CAF50' }} />
@@ -857,15 +867,16 @@ class NetworkGraphDialog extends React.Component<NetworkGraphDialogProps, Networ
         let externalSubtitle: string | undefined;
         if (externalDevice) {
             if (externalDevice.kind === 'br') {
-                const hostname =
-                    externalDevice.hostname !== undefined ? stripMdnsHostname(externalDevice.hostname) : undefined;
+                const hostname = stripMdnsHostname(externalDevice.hostname);
                 externalTitle = hostname ?? externalDevice.networkName ?? I18n.t('Border Router');
                 externalSubtitle =
                     externalDevice.networkName && externalDevice.networkName !== externalTitle
                         ? externalDevice.networkName
                         : undefined;
             } else {
-                externalTitle = externalDevice.isRouter ? I18n.t('External Router') : I18n.t('External Device');
+                externalTitle = externalDevice.isRouter
+                    ? I18n.t('External always-on device')
+                    : I18n.t('External Device');
             }
         }
 

@@ -64,6 +64,8 @@ export interface NetworkGraphNode {
     isAccessPoint?: boolean;
     /** Whether the node should be hidden (filter options) */
     hidden?: boolean;
+    /** vis.js physics mass */
+    mass?: number;
 }
 
 export interface NetworkGraphEdge {
@@ -78,6 +80,8 @@ export interface NetworkGraphEdge {
     hidden?: boolean;
     /** vis.js per-edge spring length; overrides the global physics springLength */
     length?: number;
+    /** Whether this edge acts as a vis.js spring; vis.js ignores `hidden` for physics */
+    physics?: boolean;
 }
 
 export interface WiFiAccessPoint {

@@ -82,7 +82,7 @@ export class ExtendedColorLightToIoBroker extends GenericElectricityDataDeviceTo
     override async init(): Promise<void> {
         await super.init();
 
-        const levelControl = this.appEndpoint.stateOf(LevelControlClient);
+        const levelControl = this.appEndpoint.maybeStateOf(LevelControlClient);
         if (levelControl) {
             this.#onOffLevel.levelRange = {
                 min: levelControl.minLevel ?? LightingLevel.MIN,

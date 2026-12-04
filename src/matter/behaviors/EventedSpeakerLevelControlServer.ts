@@ -1,4 +1,4 @@
-import { type Behavior, type MaybePromise, type Transitions } from '@matter/main';
+import { type Behavior, type Duration, type MaybePromise, type Transitions } from '@matter/main';
 import { SpeakerRequirements } from '@matter/main/devices';
 import type { LevelControl } from '@matter/main/clusters';
 import { IoBrokerEvents } from './IoBrokerEvents';
@@ -15,7 +15,7 @@ export class EventedSpeakerLevelControlServer extends SpeakerRequirements.LevelC
 
     override moveToLevelLogic(
         level: number,
-        transitionTime: number | null,
+        transitionTime: Duration | null,
         withOnOff: boolean,
         options?: LevelControl.Options,
     ): MaybePromise {
@@ -36,7 +36,7 @@ export class EventedSpeakerLevelControlServer extends SpeakerRequirements.LevelC
     override stepLogic(
         stepMode: LevelControl.StepMode,
         stepSize: number,
-        transitionTime: number | null,
+        transitionTime: Duration | null,
         withOnOff: boolean,
         options?: LevelControl.Options,
     ): MaybePromise {
@@ -64,6 +64,6 @@ export class EventedSpeakerLevelControlServer extends SpeakerRequirements.LevelC
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace EventedSpeakerLevelControlServer {
     export class Internal extends SpeakerRequirements.LevelControlServer.Internal {
-        currentTransitionTime?: number | null;
+        currentTransitionTime?: Duration | null;
     }
 }

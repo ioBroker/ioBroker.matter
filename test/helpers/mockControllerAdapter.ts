@@ -11,6 +11,7 @@ export class MockControllerAdapter {
     readonly states = new Map<string, ioBroker.State>();
     readonly errors = new Array<string>();
     readonly debugs = new Array<string>();
+    readonly infos = new Array<string>();
     readonly #timers = new Set<NodeJS.Timeout>();
 
     readonly log = {
@@ -18,7 +19,9 @@ export class MockControllerAdapter {
         debug: (message: string): void => {
             this.debugs.push(message);
         },
-        info: (): void => {},
+        info: (message: string): void => {
+            this.infos.push(message);
+        },
         warn: (): void => {},
         error: (message: string): void => {
             this.errors.push(message);

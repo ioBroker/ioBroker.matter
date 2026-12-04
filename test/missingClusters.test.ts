@@ -13,6 +13,7 @@ import { FabricAuthority } from '@matter/main/protocol';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
 import type { MatterAdapter } from '../src/main';
 import { GeneralMatterNode } from '../src/matter/GeneralMatterNode';
+import { ExtendedColorLightToIoBroker } from '../src/matter/to-iobroker/ExtendedColorLightToIoBroker';
 import { OnOffLightToIoBroker } from '../src/matter/to-iobroker/OnOffLightToIoBroker';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
 import { MockControllerAdapter } from './helpers/mockControllerAdapter';
@@ -174,6 +175,14 @@ async function mappingOf(
     deviceType: number,
     clusters: Record<number, Record<string, SupportedStorageTypes>>,
 ): Promise<string | undefined> {
+    return (await mapEndpoint(deviceType, clusters)).mapping;
+}
+
+/** Like {@link mappingOf}, and also returns the ids of the ioBroker objects the adapter created and its info logs. */
+async function mapEndpoint(
+    deviceType: number,
+    clusters: Record<number, Record<string, SupportedStorageTypes>>,
+): Promise<{ mapping: string | undefined; objectIds: string[]; infos: string[] }> {
     return withRestoredDevice([deviceType], clusters, async (peer, adapter) => {
         const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
         try {
@@ -185,7 +194,11 @@ async function mappingOf(
                 },
                 true,
             );
-            return node.devices.get(1)?.constructor.name;
+            return {
+                mapping: node.devices.get(1)?.constructor.name,
+                objectIds: [...adapter.objects.keys()],
+                infos: adapter.infos,
+            };
         } finally {
             await node.destroy();
         }
@@ -229,13 +242,37 @@ describe('controller: a device that lacks a cluster its device type requires', f
             'ExtendedColorLightToIoBroker',
         );
         expect(await mappingOf(ON_OFF_LIGHT, { 6: onOff })).to.equal('OnOffLightToIoBroker');
+
+        const { infos } = await mapEndpoint(COLOR_TEMPERATURE_LIGHT, { 6: onOff, 8: levelControl, 768: colorControl });
+        expect(infos.some(message => message.includes('lacks a cluster it requires'))).to.equal(false);
+    });
+
+    it('maps a colour light without LevelControl as a colour light without a dimmer state', async () => {
+        const { mapping, objectIds, infos } = await mapEndpoint(COLOR_TEMPERATURE_LIGHT, {
+            6: onOff,
+            768: colorControl,
+        });
+        expect(mapping).to.equal('ExtendedColorLightToIoBroker');
+        const lightStates = objectIds
+            .filter(id => id.includes('.ColorTemperatureLight-1.'))
+            .map(id => id.slice(id.lastIndexOf('.') + 1));
+        expect(lightStates).to.include.members(['ON', 'TEMPERATURE']);
+        expect(lightStates).to.not.include('DIMMER');
+        expect(infos.some(message => message.includes('lacks a cluster it requires'))).to.equal(true);
     });
 
     it('exposes the clusters unmapped when the mapping still cannot be set up, instead of failing the node', async () => {
-        // A colour light with ColorControl but without the LevelControl its mapping reads
-        expect(await mappingOf(COLOR_TEMPERATURE_LIGHT, { 6: onOff, 768: colorControl })).to.equal(
-            'UtilityOnlyToIoBroker',
-        );
+        const init = ExtendedColorLightToIoBroker.prototype.init;
+        ExtendedColorLightToIoBroker.prototype.init = async () => {
+            throw new Error('mapping cannot be set up');
+        };
+        try {
+            expect(await mappingOf(COLOR_TEMPERATURE_LIGHT, { 6: onOff, 8: levelControl, 768: colorControl })).to.equal(
+                'UtilityOnlyToIoBroker',
+            );
+        } finally {
+            ExtendedColorLightToIoBroker.prototype.init = init;
+        }
     });
 
     it('does not mark the node offline when a bridged device mapping is destroyed before its init completed', async () => {

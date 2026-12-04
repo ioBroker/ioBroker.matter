@@ -167,6 +167,7 @@ async function ioBrokerDeviceFabric(
             // One mapping for both, as a colour temperature light can also have hue and saturation
             if (endpoint.behaviors.has(ColorControlClient)) {
                 DeviceType = ExtendedColorLightToIoBroker;
+                lacksRequiredCluster = !endpoint.behaviors.has(LevelControlClient);
             } else {
                 DeviceType = endpoint.behaviors.has(LevelControlClient) ? DimmableToIoBroker : OnOffLightToIoBroker;
                 lacksRequiredCluster = true;

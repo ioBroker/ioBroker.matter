@@ -1,4 +1,5 @@
 import { IcdManagement } from '@matter/main/clusters';
+import { fillPerLanguage } from '../lib/i18nUtils';
 
 /**
  * Mode shown by the ICD indicator. An empty value hides the indicator, `pending` marks a running
@@ -21,25 +22,60 @@ export function deriveIcdMode(params: {
     return available ? 'lit' : 'litOffline';
 }
 
+/** Unit symbols for `formatDuration`, already in the target language. */
+export interface DurationUnits {
+    hours: string;
+    minutes: string;
+    seconds: string;
+}
+
+/** The translations of each duration unit symbol, as returned by `getText`. */
+export interface DurationUnitTranslations {
+    hours: Partial<ioBroker.Translated>;
+    minutes: Partial<ioBroker.Translated>;
+    seconds: Partial<ioBroker.Translated>;
+}
+
+const SI_UNITS: DurationUnits = { hours: 'h', minutes: 'min', seconds: 's' };
+
+/**
+ * Fills the `%s` of each language in `template` with `seconds` formatted in that language's unit symbols. A unit
+ * without a translation for a language uses its `en` symbol, then the SI symbol.
+ */
+export function formatDurationPerLanguage(
+    template: Partial<ioBroker.Translated>,
+    key: string,
+    seconds: number,
+    units: DurationUnitTranslations,
+): ioBroker.Translated {
+    return fillPerLanguage(template, key, language =>
+        formatDuration(seconds, {
+            hours: units.hours[language] ?? units.hours.en ?? SI_UNITS.hours,
+            minutes: units.minutes[language] ?? units.minutes.en ?? SI_UNITS.minutes,
+            seconds: units.seconds[language] ?? units.seconds.en ?? SI_UNITS.seconds,
+        }),
+    );
+}
+
 /** Formats a duration in seconds as a short human string, at most two units (e.g. "1 h 5 min"). */
-export function formatDuration(seconds: number): string {
+export function formatDuration(seconds: number, units: DurationUnits): string {
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
     const secs = Math.floor(seconds % 60);
 
     const parts = new Array<string>();
     if (hours > 0) {
-        parts.push(`${hours} h`);
+        parts.push(`${hours} ${units.hours}`);
         if (minutes > 0) {
-            parts.push(`${minutes} min`);
+            parts.push(`${minutes} ${units.minutes}`);
         }
     } else if (minutes > 0) {
-        parts.push(`${minutes} min`);
+        parts.push(`${minutes} ${units.minutes}`);
         if (secs > 0) {
-            parts.push(`${secs} s`);
+            parts.push(`${secs} ${units.seconds}`);
         }
     } else {
-        parts.push(`${secs} s`);
+        parts.push(`${secs} ${units.seconds}`);
     }
     return parts.join(' ');
 }

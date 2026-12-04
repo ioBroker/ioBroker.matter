@@ -266,16 +266,16 @@ class Controller extends Component<ComponentProps, ComponentState> {
     async componentDidMount(): Promise<void> {
         this.props.registerMessageHandler(this.onMessage);
         return this.readStructure()
-            .catch(e => window.alert(`Cannot read structure: ${e}`))
+            .catch(e => window.alert(I18n.t('Cannot read structure: %s', String(e))))
             .then(() =>
                 this.props.socket
                     .subscribeObject(`matter.${this.props.instance}.controller.*`, this.onObjectChange)
-                    .catch(e => window.alert(`Cannot subscribe: ${e}`)),
+                    .catch(e => window.alert(I18n.t('Cannot subscribe to objects: %s', String(e)))),
             )
             .then(() =>
                 this.props.socket
                     .subscribeState(`matter.${this.props.instance}.controller.*`, this.onStateChange)
-                    .catch(e => window.alert(`Cannot subscribe 1: ${e}`)),
+                    .catch(e => window.alert(I18n.t('Cannot subscribe to states: %s', String(e)))),
             );
     }
 
@@ -617,7 +617,7 @@ class Controller extends Component<ComponentProps, ComponentState> {
                 this.setState({ networkGraphError: result.error });
             } else if (result?.result) {
                 console.error('Invalid network graph data received:', result.result);
-                this.setState({ networkGraphError: 'Invalid network graph data format' });
+                this.setState({ networkGraphError: I18n.t('Invalid network graph data format') });
             }
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);

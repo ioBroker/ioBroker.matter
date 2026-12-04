@@ -1,7 +1,9 @@
 import { deepStrictEqual, strictEqual } from 'node:assert';
 import {
     deriveIcdMode,
+    type DurationUnits,
     formatDuration,
+    formatDurationPerLanguage,
     icdWaitingLabel,
     icdWakeInstructionText,
     otherFabricClientCount,
@@ -40,28 +42,86 @@ describe('deriveIcdMode', () => {
 });
 
 describe('formatDuration', () => {
+    const SI_UNITS: DurationUnits = { hours: 'h', minutes: 'min', seconds: 's' };
+
     it('formats seconds only', () => {
-        strictEqual(formatDuration(45), '45 s');
+        strictEqual(formatDuration(45, SI_UNITS), '45 s');
     });
 
     it('formats minutes and seconds', () => {
-        strictEqual(formatDuration(125), '2 min 5 s');
+        strictEqual(formatDuration(125, SI_UNITS), '2 min 5 s');
     });
 
     it('drops the seconds when they are zero', () => {
-        strictEqual(formatDuration(120), '2 min');
+        strictEqual(formatDuration(120, SI_UNITS), '2 min');
     });
 
     it('formats hours and minutes', () => {
-        strictEqual(formatDuration(3900), '1 h 5 min');
+        strictEqual(formatDuration(3900, SI_UNITS), '1 h 5 min');
     });
 
     it('drops the minutes when they are zero', () => {
-        strictEqual(formatDuration(7200), '2 h');
+        strictEqual(formatDuration(7200, SI_UNITS), '2 h');
     });
 
     it('never shows three units', () => {
-        strictEqual(formatDuration(3661), '1 h 1 min');
+        strictEqual(formatDuration(3661, SI_UNITS), '1 h 1 min');
+    });
+
+    it('uses the given unit symbols', () => {
+        const units: DurationUnits = { hours: 'ч', minutes: 'мин', seconds: 'с' };
+        strictEqual(formatDuration(3900, units), '1 ч 5 мин');
+        strictEqual(formatDuration(125, units), '2 мин 5 с');
+        strictEqual(formatDuration(45, units), '45 с');
+    });
+});
+
+describe('formatDurationPerLanguage', () => {
+    const units = {
+        hours: { en: 'h', nl: 'u', pl: 'godz.', ru: 'ч', uk: 'год', 'zh-cn': '小时' },
+        minutes: { en: 'min', ru: 'мин', uk: 'хв', 'zh-cn': '分钟' },
+        seconds: { en: 's', ru: 'с', uk: 'с', 'zh-cn': '秒' },
+    };
+
+    it('formats the duration with the unit symbols of each language', () => {
+        const template = {
+            en: 'Wakes every %s',
+            nl: 'Wordt elke %s wakker',
+            pl: 'Budzi się co %s',
+            ru: 'Просыпается каждые %s',
+            uk: 'Прокидається кожні %s',
+            'zh-cn': '每 %s 唤醒',
+        };
+        deepStrictEqual(formatDurationPerLanguage(template, 'key', 3900, units), {
+            en: 'Wakes every 1 h 5 min',
+            nl: 'Wordt elke 1 u 5 min wakker',
+            pl: 'Budzi się co 1 godz. 5 min',
+            ru: 'Просыпается каждые 1 ч 5 мин',
+            uk: 'Прокидається кожні 1 год 5 хв',
+            'zh-cn': '每 1 小时 5 分钟 唤醒',
+        });
+    });
+
+    it('uses the en unit when a language has no translation for it', () => {
+        const enOnly = { hours: { en: 'hr' }, minutes: { en: 'mn' }, seconds: { en: 'sec' } };
+        deepStrictEqual(formatDurationPerLanguage({ en: '%s', de: '%s' }, 'key', 125, enOnly), {
+            en: '2 mn 5 sec',
+            de: '2 mn 5 sec',
+        });
+        deepStrictEqual(formatDurationPerLanguage({ en: '%s', de: '%s' }, 'key', 3720, enOnly), {
+            en: '1 hr 2 mn',
+            de: '1 hr 2 mn',
+        });
+    });
+
+    it('uses the SI unit when a unit has no translation at all', () => {
+        deepStrictEqual(formatDurationPerLanguage({ en: '%s' }, 'key', 3600, { hours: {}, minutes: {}, seconds: {} }), {
+            en: '1 h',
+        });
+    });
+
+    it('falls back to the key when the template has no en text', () => {
+        deepStrictEqual(formatDurationPerLanguage({}, 'every %s', 45, units), { en: 'every 45 s' });
     });
 });
 

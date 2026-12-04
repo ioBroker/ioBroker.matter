@@ -1,6 +1,6 @@
 import { capitalize, Observable, type Endpoint, ObserverGroup, type MaybePromise } from '@matter/main';
 import type { GenericDevice } from '../../lib';
-import type { StructuredJsonFormData } from '../../lib/JsonConfigUtils';
+import { type StructuredJsonFormData, TranslatableText } from '../../lib/JsonConfigUtils';
 
 /**
  * Convert an illuminance value in lux to a Matter IlluminanceMeasurement MeasuredValue.
@@ -120,7 +120,10 @@ export abstract class GenericDeviceToMatter {
                 __text__info: 'The following Matter endpoints are mapped for this device.',
             };
             endpoints.forEach(endpoint => {
-                details.endpoints[`__header__endpoint${endpoint.number}`] = `Endpoint ${endpoint.number}`;
+                details.endpoints[`__header__endpoint${endpoint.number}`] = new TranslatableText(
+                    'Endpoint %s',
+                    endpoint.number,
+                );
                 details.endpoints[`dt${endpoint.number}__deviceType`] = capitalize(endpoint.type.name);
                 // TODO expose potentially more
             });

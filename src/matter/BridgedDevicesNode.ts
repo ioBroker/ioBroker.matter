@@ -11,7 +11,7 @@ import type { MatterAdapter } from '../main';
 import { BaseServerNode } from './BaseServerNode';
 import matterDeviceFactory from './to-matter/matterFactory';
 import type { GenericDeviceToMatter } from './to-matter/GenericDeviceToMatter';
-import type { StructuredJsonFormData } from '../lib/JsonConfigUtils';
+import { type StructuredJsonFormData, TranslatableText } from '../lib/JsonConfigUtils';
 import { IoBrokerCommissioningServer } from './behaviors/IoBrokerCommissioningServer';
 import { logServerEndpoint } from './EndpointStructureInspector';
 import type { JsonFormSchema } from '@iobroker/dm-utils';
@@ -490,9 +490,12 @@ class BridgedDevices extends BaseServerNode {
                 details.error = {
                     __header__error: 'Error information',
                     __text__info: Array.isArray(error)
-                        ? `${error.length} Bridged Device(s) are in an error state. Fix the errors before enabling it again.`
-                        : `The Bridge could not be initialized. Please check the logfile for more information.`,
-                    __text__info2: `Please refer to the error details at the bridged device level.`,
+                        ? new TranslatableText(
+                              '%s Bridged Device(s) are in an error state. Fix the errors before enabling it again.',
+                              error.length,
+                          )
+                        : 'The Bridge could not be initialized. Please check the logfile for more information.',
+                    __text__info2: 'Please refer to the error details at the bridged device level.',
                     uuid: this.uuid,
                 };
             } else {
@@ -504,9 +507,9 @@ class BridgedDevices extends BaseServerNode {
             if (error || !isValid) {
                 details.error = {
                     __header__error: 'Error information',
-                    __text__info: `Bridged Device is in an error state. Fix the error before enabling it again.`,
-                    uuid: `${bridgedDeviceUuid} on ${this.uuid}`,
-                    __text__error: `Error: ${error}`,
+                    __text__info: 'Bridged Device is in an error state. Fix the error before enabling it again.',
+                    uuid: `${bridgedDeviceUuid} / ${this.uuid}`,
+                    __text__error: new TranslatableText('Error: %s', String(error)),
                 };
             }
         }
@@ -525,8 +528,8 @@ class BridgedDevices extends BaseServerNode {
                 ...details,
                 noDevice: {
                     __header__error: 'Device not created',
-                    uuid: `${bridgedDeviceUuid} on ${this.uuid}`,
-                    __text__error: `Error: The device does not exist on this bridge`,
+                    uuid: `${bridgedDeviceUuid} / ${this.uuid}`,
+                    __text__error: 'Error: The device does not exist on this bridge',
                 },
             };
         }

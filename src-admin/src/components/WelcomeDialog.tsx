@@ -176,13 +176,13 @@ class WelcomeDialog extends React.Component<WelcomeDialogProps, WelcomeDialogSta
                 });
             }
         } catch (e) {
-            window.alert(`Cannot read interfaces: ${e}`);
+            window.alert(I18n.t('Cannot read interfaces: %s', String(e)));
         }
 
         if (this.props.host) {
             const hostData: HostInfo & { 'Active instances': number; location: string; Uptime: number } =
                 (await this.props.socket.getHostInfo(this.props.host, false, 10000).catch((e: unknown): void => {
-                    window.alert(`Cannot getHostInfo for "${this.props.host}": ${e as Error}`);
+                    window.alert(I18n.t('Cannot getHostInfo for "%s": %s', this.props.host, String(e)));
                 })) as HostInfo & { 'Active instances': number; location: string; Uptime: number };
 
             if (hostData) {

@@ -147,7 +147,7 @@ export default class DiscoveredDevicesDialog extends Component<
             } = await this.props.socket.sendTo(`matter.${this.props.instance}`, 'controllerDiscovery', {});
 
             if (result.error) {
-                window.alert(`Error on discovery: ${result.error}`);
+                window.alert(I18n.t('Error on discovery: %s', result.error));
             } else if (result.result) {
                 this.setState({
                     discoveryDone: !!result.result.length,

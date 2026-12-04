@@ -295,7 +295,9 @@ class BridgesAndDevices<TProps extends BridgesAndDevicesProps, TState extends Br
                     });
                 },
             )
-            .catch(e => this.props.showToast(`Cannot request additional information for "${message}": ${e}`));
+            .catch(e =>
+                this.props.showToast(I18n.t('Cannot request additional information for "%s": %s', message, String(e))),
+            );
     }
 
     renderMessageDialog(): React.JSX.Element | null {
@@ -353,7 +355,9 @@ class BridgesAndDevices<TProps extends BridgesAndDevicesProps, TState extends Br
                     style={{ height: 40, color: this.isDevice ? undefined : '#FFFFFF' }}
                     onClick={e => {
                         e.stopPropagation();
-                        this.reAnnounceDevice(deviceOrBridge.uuid).catch(e => window.alert(`Cannot re-announce: ${e}`));
+                        this.reAnnounceDevice(deviceOrBridge.uuid).catch(e =>
+                            window.alert(I18n.t('Cannot re-announce: %s', String(e))),
+                        );
                         this.setState({ showQrCode: deviceOrBridge });
                     }}
                 >
@@ -750,7 +754,7 @@ class BridgesAndDevices<TProps extends BridgesAndDevicesProps, TState extends Br
         });
 
         if (result.error) {
-            window.alert(`Cannot re-announce: ${result.error}`);
+            window.alert(I18n.t('Cannot re-announce: %s', result.error));
         } else {
             this.props.showToast(I18n.t('Successfully re-announced'));
             this.props.updateNodeStates({
@@ -902,7 +906,7 @@ class BridgesAndDevices<TProps extends BridgesAndDevicesProps, TState extends Br
                                     })
                                     .then(result => {
                                         if (result.error) {
-                                            window.alert(`Cannot reset: ${result.error}`);
+                                            window.alert(I18n.t('Cannot reset: %s', result.error));
                                         } else {
                                             this.props.showToast(I18n.t('Reset successful'));
                                             this.props.updateNodeStates({ [uuid]: result.result });

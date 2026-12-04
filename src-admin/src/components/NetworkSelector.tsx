@@ -61,7 +61,7 @@ export default class NetworkSelector extends Component<NetworkSelectorProps, Net
             const host = await this.props.socket.getObject(`system.host.${this.props.host}`);
             this.parseNetworkInterfaces(host);
         } catch (e) {
-            window.alert(`Cannot read interfaces: ${e}`);
+            window.alert(I18n.t('Cannot read interfaces: %s', String(e)));
         }
 
         await this.props.socket.subscribeObject(`system.host.${this.props.host}`, this.onHostChange);

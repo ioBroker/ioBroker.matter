@@ -344,6 +344,23 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
         this.#addMatterMapping(attributePathToString({ endpointId, clusterId, attributeName }), matterValueChanged);
     }
 
+    /**
+     * Calls `handler` for each occurrence of a Matter event, for a state the device type does not know, such as a
+     * custom state. Nothing is registered when the endpoint lacks the cluster.
+     */
+    protected registerHandlerForEvent(data: {
+        endpointId: EndpointNumber;
+        clusterId: ClusterId;
+        eventName: string;
+        handler: (event: DecodedEventData<any>) => MaybePromise<void>;
+    }): void {
+        const { endpointId, clusterId, eventName, handler } = data;
+        if (this.#getClusterState(endpointId, clusterId) === undefined) {
+            return;
+        }
+        this.#addMatterMapping(eventPathToString({ endpointId, clusterId, eventName }), handler);
+    }
+
     #addMatterMapping(pathId: string, mapping: PropertyType | ((value: any) => MaybePromise<any>)): void {
         const mappings = this.#matterMappings.get(pathId);
         if (mappings === undefined) {

@@ -10,7 +10,9 @@ const AIR_PURIFIER = 0x002d;
 const ROOM_AIR_CONDITIONER = 0x0072;
 const SMOKE_CO_ALARM = 0x0076;
 const OVEN = 0x007b;
+const INTERCOM = 0x0140;
 const VIDEO_DOORBELL = 0x0143;
+const FLOODLIGHT_CAMERA = 0x0144;
 const METER_REFERENCE_POINT = 0x0512;
 const ELECTRICAL_UTILITY_METER = 0x0511;
 
@@ -113,10 +115,17 @@ describe('childEndpointsAreOwnDevices', () => {
     });
 
     it('keeps the parts of a device type that composes a mandatory application device type', () => {
-        // Oven composes TemperatureControlledCabinet, VideoDoorbell composes Camera and Doorbell.
+        // Oven composes TemperatureControlledCabinet.
         strictEqual(forEndpoint(1, OVEN), false);
-        strictEqual(forEndpoint(1, VIDEO_DOORBELL), false);
         strictEqual(forEndpoint(3, BRIDGED_NODE, OVEN), false);
+    });
+
+    it('exposes the camera, the doorbell button and the light of a composed camera as devices of their own', () => {
+        // VideoDoorbell composes Camera and Doorbell, FloodlightCamera OnOffLight and Camera, Intercom a GenericSwitch.
+        strictEqual(forEndpoint(1, VIDEO_DOORBELL), true);
+        strictEqual(forEndpoint(1, FLOODLIGHT_CAMERA), true);
+        strictEqual(forEndpoint(1, INTERCOM), true);
+        strictEqual(forEndpoint(3, BRIDGED_NODE, VIDEO_DOORBELL), true);
     });
 
     it('exposes the children of a device type that only offers optional application device types', () => {

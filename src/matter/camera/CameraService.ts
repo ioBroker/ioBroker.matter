@@ -28,7 +28,7 @@ import {
     toWireStartStreamResult,
     type CameraSignallingCommandName,
 } from './cameraCommands';
-import { CameraStreamManager } from './CameraStreamManager';
+import { CameraStreamManager, type SnapshotResult } from './CameraStreamManager';
 import type { CameraSessionEnded, CameraStreamEvicted } from './cameraTypes';
 import { MatterCameraDeviceIo, type CameraNodeAccess } from './MatterCameraDeviceIo';
 import { ServerError, ServerErrorCode } from './ServerError';
@@ -248,6 +248,17 @@ export class CameraService implements CameraNodeAccess {
         }
         this.#closed = true;
         await this.#manager.stopAll().catch(error => logger.warn('Failed to release camera sessions on stop', error));
+    }
+
+    /**
+     * Takes a snapshot in the best resolution the camera offers, for the snapshot state of a camera. It shares the
+     * camera's snapshot streams with the admin pages.
+     */
+    async snapshot(nodeId: NodeId, endpointId: EndpointNumber): Promise<SnapshotResult> {
+        if (this.#closed) {
+            throw new Error('Camera support is stopped');
+        }
+        return this.#manager.snapshot({ nodeId, endpointId });
     }
 
     /** Ends the sessions of every page, for when no admin page is connected anymore. */

@@ -1,5 +1,6 @@
 import { type DeviceStateObject, PropertyType, ValueType } from './DeviceStateObject';
 import { GenericDevice, type DetectedDevice, type DeviceOptions, StateAccessType } from './GenericDevice';
+import type { CustomStatesRecord } from '../../matter/to-iobroker/custom-states';
 
 export class Camera extends GenericDevice {
     #getUrlState?: DeviceStateObject<string>;
@@ -9,8 +10,13 @@ export class Camera extends GenericDevice {
     #nightModeState?: DeviceStateObject<boolean>;
     #ptzState?: DeviceStateObject<number>;
 
-    constructor(detectedDevice: DetectedDevice, adapter: ioBroker.Adapter, options?: DeviceOptions) {
-        super(detectedDevice, adapter, options);
+    constructor(
+        detectedDevice: DetectedDevice,
+        adapter: ioBroker.Adapter,
+        options?: DeviceOptions,
+        customStateDefinitions?: CustomStatesRecord,
+    ) {
+        super(detectedDevice, adapter, options, customStateDefinitions);
 
         this._construction.push(
             this.addDeviceStates([
@@ -65,6 +71,13 @@ export class Camera extends GenericDevice {
             throw new Error('URL state not found');
         }
         return this.#getUrlState.value;
+    }
+
+    async updateUrl(value: string): Promise<void> {
+        if (!this.#getUrlState) {
+            throw new Error('URL state not found');
+        }
+        await this.#getUrlState.updateValue(value);
     }
 
     getAutoFocus(): boolean | undefined {

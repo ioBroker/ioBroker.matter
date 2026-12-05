@@ -17,6 +17,7 @@ import { FabricAuthority } from '@matter/main/protocol';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
 import { MockControllerAdapter } from './helpers/mockControllerAdapter';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
+import { getIoBrokerDeviceStates, type DetectionObjectProvider } from '../src/lib/deviceDetection';
 import ioBrokerDeviceFabric from '../src/matter/to-iobroker/ioBrokerFactory';
 import type { GenericDeviceToIoBroker } from '../src/matter/to-iobroker/GenericDeviceToIoBroker';
 
@@ -247,7 +248,8 @@ class CameraTestAdapter extends MockControllerAdapter {
 
     constructor() {
         super();
-        this.log.warn = (message: string): void => {
+        // The mock drops warnings, but the snapshot reports its failures as one
+        (this.log as { warn: (message: string) => void }).warn = (message: string): void => {
             this.warnings.push(message);
         };
     }
@@ -530,6 +532,15 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             await write(adapter, 'snapshot', true);
             expect(adapter.valueOf(BASE_ID, 'URL')).to.equal(url);
             expect(adapter.warnings.some(message => message.includes('The camera is in privacy mode'))).to.equal(true);
+        });
+    }).timeout(20000);
+
+    it('is detected as a camera with its URL', async () => {
+        await withCamera({ deviceType: CAMERA }, async (_device, adapter) => {
+            const urlId = `${adapter.namespace}.${BASE_ID}.URL`;
+            const detected = await getIoBrokerDeviceStates(adapter as unknown as DetectionObjectProvider, urlId);
+            expect(detected?.type).to.equal('camera');
+            expect(detected?.states.find(state => state.name === 'URL')?.id).to.equal(urlId);
         });
     }).timeout(20000);
 

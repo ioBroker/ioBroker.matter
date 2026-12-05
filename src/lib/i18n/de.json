@@ -245,5 +245,8 @@
     "Connected": "Verbunden",
     "Disconnected": "Getrennt",
     "Reconnecting": "Verbindet neu",
-    "Waiting For Device Discovery": "Warte auf Geräteerkennung"
+    "Waiting For Device Discovery": "Warte auf Geräteerkennung",
+    "Show the live view": "Live-Ansicht zeigen",
+    "Take a snapshot": "Schnappschuss aufnehmen",
+    "Open the Matter adapter settings to see the camera.": "Öffnen Sie die Einstellungen des Matter-Adapters, um die Kamera zu sehen."
 }

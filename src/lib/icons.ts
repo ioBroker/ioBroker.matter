@@ -10,3 +10,10 @@ const ICD_LIT_SVG =
  * Manager inlines `data:image/svg` icons into the DOM, so the indicator colour tints this one asset.
  */
 export const ICD_LIT_ICON = `data:image/svg+xml;base64,${Buffer.from(ICD_LIT_SVG, 'utf8').toString('base64')}`;
+
+/** Material Design "video" glyph, for the camera live view action. */
+const CAMERA_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+    '<path fill="currentColor" d="M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z"/></svg>';
+
+export const CAMERA_ICON = `data:image/svg+xml;base64,${Buffer.from(CAMERA_SVG, 'utf8').toString('base64')}`;

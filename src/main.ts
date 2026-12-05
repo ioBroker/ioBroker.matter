@@ -21,6 +21,7 @@ import MatterAdapterDeviceManagement from './lib/DeviceManagement';
 import type { NodeStateResponse } from './matter/BaseServerNode';
 import BridgedDevice, { type BridgeCreateOptions } from './matter/BridgedDevicesNode';
 import MatterController from './matter/ControllerNode';
+import { isCameraMessageCommand } from './matter/camera/CameraService';
 import MatterDevice, { type DeviceCreateOptions } from './matter/DeviceNode';
 import type { PairedNodeConfig } from './matter/GeneralMatterNode';
 import type { MessageResponse } from './matter/GeneralNode';
@@ -337,6 +338,17 @@ export class MatterAdapter extends Adapter {
 
         this.log.debug(`Handle message ${obj.command} ${obj.command !== 'getLicense' ? JSON.stringify(obj) : ''}`);
 
+        // A live view sends its ICE candidates while its start is still running, so these skip the action queue
+        if (obj.command && isCameraMessageCommand(obj.command)) {
+            const response = this.#controller
+                ? await this.#controller.handleCameraMessage(obj.command, obj.message)
+                : { error: 'Controller not enabled' };
+            if (obj.callback) {
+                this.sendTo(obj.from, obj.command, response, obj.callback);
+            }
+            return;
+        }
+
         if (obj.command?.startsWith('controller')) {
             await this.handleControllerCommand(obj);
             return;
@@ -457,6 +469,12 @@ export class MatterAdapter extends Adapter {
                 this.#_guiSubscribes.splice(pos, 1);
             }
         } while (deleted);
+        // A live view needs its page: with no admin page left, nobody watches the camera sessions
+        if (!this.#_guiSubscribes.length) {
+            this.#controller
+                ?.releaseCameraSessions()
+                .catch(error => this.log.debug(`Error ending the camera sessions: ${error}`));
+        }
     }
 
     /** True while an admin client is listening and the adapter is not unloading, so callers can skip building a payload nobody reads. */

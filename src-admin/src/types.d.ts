@@ -191,7 +191,9 @@ export interface GUIMessage {
         | 'updateSuccess'
         | 'updateFailed'
         | 'networkGraphUpdate'
-        | 'threadDiagnosticsUpdate';
+        | 'threadDiagnosticsUpdate'
+        | 'cameraView'
+        | 'cameraEvent';
     states?: { [uuid: string]: NodeStateResponse };
     device?: CommissionableDevice;
     processing?: { id: string; inProgress: boolean }[] | null;
@@ -199,6 +201,21 @@ export interface GUIMessage {
     networkGraphData?: NetworkGraphData;
     /** Single Thread diagnostics batch pushed via `threadDiagnosticsUpdate`. */
     threadDiagnostics?: ThreadDiagnosticsBatch;
+
+    /** `cameraView`: the camera endpoint whose live view or snapshot the user asked for in the Device Manager */
+    camera?: {
+        nodeId: string;
+        endpointId: number;
+        name?: ioBroker.StringOrTranslated;
+        liveView: boolean;
+        snapshot: boolean;
+    };
+    /** `cameraEvent`: the event of the matterjs-server camera API (`webrtc_callback`, `camera_session_ended`, ...) */
+    event?: 'webrtc_callback' | 'camera_session_ended' | 'camera_stream_evicted';
+    /** `cameraEvent`: the page that owns the session, when the event belongs to one */
+    owner?: string;
+    /** `cameraEvent`: the event data */
+    data?: Record<string, unknown>;
 
     /** Used for identify popup */
     identifyUuid?: string;

@@ -38,6 +38,8 @@ import ControllerTab from './Tabs/Controller';
 import DevicesTab from './Tabs/Devices';
 import OptionsTab from './Tabs/Options';
 import WelcomeDialog from './components/WelcomeDialog';
+import CameraDialog, { type CameraViewRequest } from './components/camera/CameraDialog';
+import { CameraClient } from './components/camera/CameraClient';
 
 import type {
     CommissioningInfo,
@@ -122,10 +124,15 @@ interface AppState extends GenericAppState {
     cancelUpdateInfo: boolean;
     updateSuccessInfo: boolean;
     updateFailedInfo: boolean;
+    /** The camera whose view is open */
+    cameraView: CameraViewRequest | null;
 }
 
 class App extends GenericApp<GenericAppProps, AppState> {
     private configHandler: ConfigHandler | null = null;
+
+    /** Created on the first camera view; keeps the page's camera sessions apart from those of other pages */
+    private cameraClient: CameraClient | null = null;
 
     private intervalSubscribe: ReturnType<typeof setInterval> | null = null;
 
@@ -195,6 +202,7 @@ class App extends GenericApp<GenericAppProps, AppState> {
             inProcessing: null,
             updatePassTrigger: 1,
             identifyUuids: [],
+            cameraView: null,
             localExpertMode: window.localStorage.getItem(`${this.adapterName}.${this.instance}.expertMode`) === 'true',
             cancelUpdateInfo: false,
             updateSuccessInfo: false,
@@ -476,6 +484,19 @@ class App extends GenericApp<GenericAppProps, AppState> {
                 );
             } else {
                 console.warn('No identifyUuid');
+            }
+        } else if (update.command === 'cameraView') {
+            if (update.camera) {
+                this.setState({ cameraView: update.camera });
+            }
+        } else if (update.command === 'cameraEvent') {
+            if (update.event && update.data) {
+                this.cameraClient?.dispatch({
+                    command: 'cameraEvent',
+                    event: update.event,
+                    owner: update.owner,
+                    data: update.data,
+                });
             }
         } else if (update.command === 'updateSuccess') {
             this.setState({ updateSuccessInfo: true });
@@ -904,6 +925,23 @@ class App extends GenericApp<GenericAppProps, AppState> {
         );
     }
 
+    renderCameraDialog(): React.JSX.Element | null {
+        const camera = this.state.cameraView;
+        if (!camera) {
+            return null;
+        }
+        this.cameraClient ||= new CameraClient(this.socket, this.instance);
+        return (
+            <CameraDialog
+                // A new camera gets a new dialog, with a stream of its own
+                key={`${camera.nodeId}-${camera.endpointId}`}
+                client={this.cameraClient}
+                camera={camera}
+                onClose={() => this.setState({ cameraView: null })}
+            />
+        );
+    }
+
     renderIdentifyToast(): React.JSX.Element[] | null {
         if (!this.state.identifyUuids.length) {
             return null;
@@ -1002,6 +1040,7 @@ class App extends GenericApp<GenericAppProps, AppState> {
                 <ThemeProvider theme={this.state.theme}>
                     {this.renderToast()}
                     {this.renderIdentifyToast()}
+                    {this.renderCameraDialog()}
                     {this.renderProgressDialog()}
                     {this.renderCancelUpdateInfoDialog()}
                     {this.renderUpdateSuccessDialog()}

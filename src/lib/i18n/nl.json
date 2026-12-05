@@ -245,5 +245,8 @@
     "Connected": "Verbonden",
     "Disconnected": "Niet verbonden",
     "Reconnecting": "Opnieuw verbinden",
-    "Waiting For Device Discovery": "Wachten op apparaatdetectie"
+    "Waiting For Device Discovery": "Wachten op apparaatdetectie",
+    "Show the live view": "Live-weergave tonen",
+    "Take a snapshot": "Momentopname maken",
+    "Open the Matter adapter settings to see the camera.": "Open de instellingen van de Matter-adapter om de camera te zien."
 }

@@ -1029,6 +1029,18 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
         return !!this.appEndpoint.behaviors.supported.identify;
     }
 
+    /**
+     * What the endpoint offers for the camera view of the admin: live view needs a WebRTC Transport Provider fed by
+     * AV Stream Management, a snapshot needs AV Stream Management alone. `undefined` for an endpoint without it.
+     */
+    get cameraSupport(): { liveView: boolean; snapshot: boolean } | undefined {
+        const { supported } = this.appEndpoint.behaviors;
+        if (!supported.cameraAvStreamManagement) {
+            return undefined;
+        }
+        return { liveView: !!supported.webRtcTransportProvider, snapshot: true };
+    }
+
     async identify(identifyTime = 10): Promise<void> {
         // commandsOf throws on an absent behavior rather than returning undefined, so the
         // check has to happen here; hasIdentify keeps it in sync with the UI action gate.

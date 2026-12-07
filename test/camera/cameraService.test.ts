@@ -229,6 +229,16 @@ describe('CameraService', () => {
             expect(response).to.deep.equal({ error: 'read failed', errorCode: ServerErrorCode.SDKStackError });
         });
 
+        it('starts nothing while it closes (characterization)', async () => {
+            const { io, invoked } = fakeCamera(STATE);
+            const service = serviceWith(io);
+            const closing = service.close();
+            const response = await startStream(service, 'gui-a', 'gui-a-1');
+            await closing;
+            expect(response).to.include({ errorCode: ServerErrorCode.SDKStackError });
+            expect(invoked).to.deep.equal([]);
+        });
+
         it('starts nothing once closed', async () => {
             const { io, invoked } = fakeCamera(STATE);
             const service = serviceWith(io);
@@ -381,15 +391,22 @@ describe('CameraService', () => {
             expect(endSessionsOf(invoked)).to.deep.equal([sessionIdOf(first), sessionIdOf(second)]);
         });
 
-        it('ends the sessions of every page without an owner', async () => {
+        it('ends the sessions of every page on close and tells each owning page first', async () => {
             const { io, invoked } = fakeCamera(STATE);
             const service = serviceWith(io);
             const first = await startStream(service, 'gui-a', 'gui-a-1');
             const second = await startStream(service, 'gui-b', 'gui-b-1');
+            await heldEventsSent();
 
-            await service.releaseSessions();
+            await service.close();
 
             expect(endSessionsOf(invoked)).to.have.members([sessionIdOf(first), sessionIdOf(second)]);
+            expect(
+                events.map(event => (event.event === 'camera_session_ended' ? [event.owner, event.data.cause] : [])),
+            ).to.have.deep.members([
+                ['gui-a', 'released'],
+                ['gui-b', 'released'],
+            ]);
         });
 
         it('tells the page whose sessions the adapter released', async () => {

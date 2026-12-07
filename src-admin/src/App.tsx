@@ -289,6 +289,7 @@ class App extends GenericApp<GenericAppProps, AppState> {
     }
 
     async onConnectionReady(): Promise<void> {
+        this.releasePreviousCameraOwner();
         this.configHandler && this.configHandler.destroy();
         this.configHandler = new ConfigHandler(this.instance, this.socket, this.onChanged, this.onCommissioningChanged);
         const matter = await this.configHandler.loadConfig();
@@ -454,6 +455,8 @@ class App extends GenericApp<GenericAppProps, AppState> {
             this.setState({ nodeStates });
         } else if (update.command === 'stopped') {
             // indication, that backend stopped
+            this.cameraStreamActive = false;
+            this.setState({ cameraView: null });
             if (this.refreshTimer) {
                 clearTimeout(this.refreshTimer);
             }
@@ -502,7 +505,10 @@ class App extends GenericApp<GenericAppProps, AppState> {
                 update.camera !== undefined &&
                 (open.nodeId !== update.camera.nodeId || open.endpointId !== update.camera.endpointId);
             if (update.camera && other && this.cameraStreamActive) {
-                this.showToast(I18n.t('Close the current live view first'));
+                // Only the page the user acted on says why nothing opens
+                if (document.hasFocus()) {
+                    this.showToast(I18n.t('Close the current live view first'));
+                }
             } else if (update.camera) {
                 this.setState({ cameraView: update.camera });
             }
@@ -540,9 +546,31 @@ class App extends GenericApp<GenericAppProps, AppState> {
         }
     };
 
+    private get cameraOwnerKey(): string {
+        return `matter.${this.instance}.cameraOwner`;
+    }
+
+    /**
+     * A reloaded page gets a new owner id. The old page's `pagehide` release may not have reached the backend, and
+     * otherwise its sessions end only after its socket closed and the backend's grace period passed. The old id is
+     * stored only by `pagehide`, so a duplicated live tab copies nothing.
+     */
+    private releasePreviousCameraOwner(): void {
+        try {
+            const previous = window.sessionStorage.getItem(this.cameraOwnerKey);
+            window.sessionStorage.removeItem(this.cameraOwnerKey);
+            if (previous && previous !== this.cameraOwner) {
+                new CameraClient(this.socket, this.instance, previous).releaseAll();
+            }
+        } catch (error) {
+            console.warn('[camera] session storage is not available', error);
+        }
+    }
+
     componentDidMount(): void {
         super.componentDidMount();
         window.addEventListener('pagehide', this.onPageHide);
+        window.addEventListener('pageshow', this.onPageShow);
         this.socket.registerConnectionHandler(this.onSocketConnection);
     }
 
@@ -556,10 +584,25 @@ class App extends GenericApp<GenericAppProps, AppState> {
     /** A closed or reloaded page runs no unmount; its subscription ending also ends the sessions, later. */
     onPageHide = (): void => {
         this.cameraClient?.releaseAll();
+        try {
+            window.sessionStorage.setItem(this.cameraOwnerKey, this.cameraOwner);
+        } catch {
+            // the next load then relies on the backend's release
+        }
+    };
+
+    /** A page restored from the back-forward cache is live again, and its id must not be copied to a new tab. */
+    onPageShow = (): void => {
+        try {
+            window.sessionStorage.removeItem(this.cameraOwnerKey);
+        } catch {
+            // nothing stored
+        }
     };
 
     async componentWillUnmount(): Promise<void> {
         window.removeEventListener('pagehide', this.onPageHide);
+        window.removeEventListener('pageshow', this.onPageShow);
         this.socket.unregisterConnectionHandler(this.onSocketConnection);
         window.alert = this.alert as (_message?: any) => void;
         this.alert = null;

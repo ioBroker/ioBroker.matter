@@ -455,10 +455,10 @@ export class MatterAdapter extends Adapter {
         this.#_guiSubscribes?.unsubscribe(clientId, reason);
     }
 
-    #releaseCameraSessions(owner?: string): void {
+    #releaseCameraSessions(owner: string): void {
         this.#controller
             ?.releaseCameraSessions(owner)
-            .catch(error => this.log.debug(`Error ending the camera sessions of ${owner ?? 'every page'}: ${error}`));
+            .catch(error => this.log.debug(`Error ending the camera sessions of ${owner}: ${error}`));
     }
 
     /** True while an admin client is listening and the adapter is not unloading, so callers can skip building a payload nobody reads. */

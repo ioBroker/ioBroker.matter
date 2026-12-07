@@ -176,7 +176,7 @@ describe('camera server errors', () => {
 
     // Upstream parses with the client package's ServerCommandError; the admin's CameraCommandError lives in the
     // separately compiled src-admin, so this checks the backend side of the same contract: a JSON object.
-    it('produces details the client parses under the same code', () => {
+    it('carries the details of every camera error as a JSON object with a message', () => {
         const errors = [
             ServerError.cameraStreamIncompatible(detailFor('feature')),
             ServerError.cameraResourceExhausted({ allocated: [] }),

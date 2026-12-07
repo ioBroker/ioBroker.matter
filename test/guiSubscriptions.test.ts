@@ -111,26 +111,30 @@ describe('GuiSubscriptions', () => {
         subscriptions.unsubscribe('old-socket', 'timeout');
         expect(released).to.deep.equal([]);
         subscriptions.unsubscribe('new-socket', 'client');
-        expect(released).to.deep.equal(['gui-1', undefined]);
-    });
-
-    it("ends every page's sessions when the last page goes, also for pages that stated no owner", () => {
-        const { subscriptions, released } = subscriptionsWithClock();
-        subscriptions.subscribe('client-1', undefined);
-        subscriptions.unsubscribe('client-1', 'client');
-        expect(released).to.deep.equal([undefined]);
-    });
-
-    it("cancels the end of every page's sessions when any page subscribes within the grace period", () => {
-        const { subscriptions, released, elapse } = subscriptionsWithClock();
-        subscriptions.subscribe('client-1', 'gui-1');
-        subscriptions.unsubscribe('client-1', 'disconnect');
-        subscriptions.subscribe('client-2', 'gui-2');
-        elapse(CAMERA_OWNER_GRACE_MS);
         expect(released).to.deep.equal(['gui-1']);
     });
 
-    it('ignores a client it does not know, also while no page is left', () => {
+    it('ends nothing for a page that stated no owner, also when it is the last page', () => {
+        const { subscriptions, released, pending } = subscriptionsWithClock();
+        subscriptions.subscribe('client-1', undefined);
+        subscriptions.unsubscribe('client-1', 'client');
+        expect(released).to.deep.equal([]);
+        expect(pending()).to.equal(0);
+    });
+
+    it('keeps a page in its grace period when the last other page leaves', () => {
+        const { subscriptions, released, elapse } = subscriptionsWithClock();
+        subscriptions.subscribe('client-1', 'gui-1');
+        subscriptions.subscribe('client-2', 'gui-2');
+        subscriptions.unsubscribe('client-1', 'disconnect');
+        subscriptions.unsubscribe('client-2', 'client');
+        expect(released).to.deep.equal(['gui-2']);
+        subscriptions.subscribe('client-3', 'gui-1');
+        elapse(CAMERA_OWNER_GRACE_MS);
+        expect(released).to.deep.equal(['gui-2']);
+    });
+
+    it('ignores a client it does not know', () => {
         const { subscriptions, released } = subscriptionsWithClock();
         subscriptions.subscribe('client-1', 'gui-1');
         subscriptions.unsubscribe('client-1', 'disconnect');
@@ -142,7 +146,7 @@ describe('GuiSubscriptions', () => {
         const { subscriptions, released, elapse, pending } = subscriptionsWithClock();
         subscriptions.subscribe('client-1', 'gui-1');
         subscriptions.unsubscribe('client-1', 'disconnect');
-        expect(pending()).to.equal(2);
+        expect(pending()).to.equal(1);
         subscriptions.close();
         expect(pending()).to.equal(0);
         elapse(CAMERA_OWNER_GRACE_MS);

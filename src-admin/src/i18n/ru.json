@@ -481,5 +481,6 @@
     "Mute": "Выключить звук",
     "Talking is not available for this stream": "Разговор недоступен для этого потока",
     "Live view is not supported on this device": "Прямая трансляция не поддерживается этим устройством",
-    "Close the current live view first": "Сначала закройте текущий просмотр в реальном времени"
+    "Close the current live view first": "Сначала закройте текущий просмотр в реальном времени",
+    "The connection to the camera failed. Is the camera reachable from this browser?": "Не удалось подключиться к камере. Доступна ли камера из этого браузера?"
 }

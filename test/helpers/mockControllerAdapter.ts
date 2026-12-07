@@ -41,8 +41,15 @@ export class MockControllerAdapter {
         return this.objects.get(this.#shortId(id)) ?? null;
     }
 
+    /** A copy, as js-controller returns one: changing it changes nothing until it is written back. */
     async getForeignObjectAsync(id: string): Promise<ioBroker.Object | null> {
-        return this.objects.get(this.#shortId(id)) ?? null;
+        const object = this.objects.get(this.#shortId(id));
+        return object === undefined ? null : structuredClone(object);
+    }
+
+    async setForeignObjectAsync(id: string, obj: ioBroker.SettableObject): Promise<void> {
+        const key = this.#shortId(id);
+        this.objects.set(key, { ...structuredClone(obj), _id: this.#fullId(key) } as ioBroker.Object);
     }
 
     async extendObjectAsync(id: string, obj: Partial<ioBroker.Object>): Promise<void> {

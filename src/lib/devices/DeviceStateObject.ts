@@ -580,7 +580,7 @@ export class DeviceStateObject<T> extends EventEmitter {
         return value;
     }
 
-    /** Replaces the values the state lists; a value missing from `modes` is removed. */
+    /** Replaces `common.states` whole, so removed values disappear; extendObject would merge them deeply. */
     async updateModes(modes: { [key: string]: T }): Promise<void> {
         if (!this.object) {
             throw new Error(`Object not initialized`);
@@ -588,7 +588,6 @@ export class DeviceStateObject<T> extends EventEmitter {
         this.modes = modes;
         this.object.common.states = modes;
 
-        // extendObject merges `states` deeply, which would keep the values that are gone
         const stored = await this.adapter.getForeignObjectAsync(this.#id);
         if (stored) {
             stored.common.states = modes;

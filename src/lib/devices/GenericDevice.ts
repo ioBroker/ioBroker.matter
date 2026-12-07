@@ -9,7 +9,8 @@ import { TranslatableText } from '../JsonConfigUtils';
 import { EventEmitter } from 'node:events';
 
 export interface DeviceOptions extends BridgeDeviceDescription {
-    additionalStateData?: { [key: string]: Partial<DetectorState> };
+    /** Per property: overrides of the detected state, and the description of the state object. */
+    additionalStateData?: { [key: string]: Partial<DetectorState> & { defaultDesc?: string } };
     dimmerOnLevel?: number;
     dimmerUseLastLevelForOn?: boolean;
     actionAllowedByIdentify?: boolean;

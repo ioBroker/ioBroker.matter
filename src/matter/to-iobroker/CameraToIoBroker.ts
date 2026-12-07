@@ -192,9 +192,12 @@ async function ensureFileStorage(adapter: MatterAdapter): Promise<void> {
  * zones and the button of an audio doorbell. A camera with snapshots gets a snapshot button that stores the picture as
  * a file whose URL is the URL state.
  *
+ * After each write from ioBroker the state shows the value of the camera with ack: an accepted change through the
+ * report of the camera, any other attempt (an invalid value, no change, refused) at once.
+ *
  * Zone motion starts false, as zones report only changes, and is reset when the node is offline (Disconnected or
- * WaitingForDeviceDiscovery). While it reconnects, matter.js keeps the subscription's event position and replays the
- * events it missed, so the zones keep their state. A zone that stays triggered across an offline time reads false until
+ * WaitingForDeviceDiscovery). matter.js replays the events missed while offline, but only those still in the
+ * camera's event buffer, which a reboot clears. A zone that stays triggered across an offline time reads false until
  * its next ZoneTriggered event.
  */
 export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord> {
@@ -207,7 +210,11 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     #presetIds = new Array<number>();
     #destroyed = false;
     #pendingPtz: CameraAvSettingsUserLevelManagement.Mptz = {};
-    #ptzMove?: { timer: ioBroker.Timeout | null | undefined; done: Promise<void>; resolve: () => void };
+    #ptzMove?: {
+        timer: ioBroker.Timeout | null | undefined;
+        done: Promise<CameraAvSettingsUserLevelManagement.Mptz | undefined>;
+        resolve: (sent: CameraAvSettingsUserLevelManagement.Mptz | undefined) => void;
+    };
 
     constructor(
         node: ClientNode,
@@ -248,7 +255,14 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         this.#enableMotionStates();
         this.#enableDoorbellState();
         this.#enableSnapshotStates();
-        return super.enableDeviceTypeStates();
+        const options = super.enableDeviceTypeStates();
+        const url = options.additionalStateData?.[PropertyType.Url];
+        if (url !== undefined) {
+            url.defaultDesc = this.#hasSnapshots
+                ? 'The file of the last snapshot'
+                : 'Stays empty: the camera cannot take snapshots';
+        }
+        return options;
     }
 
     /** The limits of a number state: those the camera reports, else those of the state definition. */
@@ -281,25 +295,22 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
                 common: range === undefined ? undefined : { min: limits.min, max: limits.max },
                 changeHandler: readOnly
                     ? undefined
-                    : async value => {
-                          const converted = kind === 'boolean' ? booleanOf(value) : integerOf(value, limits, modulo);
-                          const current = this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient)?.[attribute];
-                          if (converted === undefined) {
-                              this.#warnInvalid(state, value);
-                          } else {
+                    : this.#writeHandler(
+                          state,
+                          () => this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient)?.[attribute],
+                          async (value, current) => {
+                              const converted =
+                                  kind === 'boolean' ? booleanOf(value) : integerOf(value, limits, modulo);
+                              if (converted === undefined) {
+                                  this.#warnInvalid(state, value);
+                                  return false;
+                              }
                               await this.appEndpoint.setStateOf(CameraAvStreamManagementClient, {
                                   [attribute]: converted,
                               });
-                              if (converted !== current) {
-                                  return;
-                              }
-                          }
-                          // The camera reports no change, so the state would keep the written value unacknowledged
-                          await this.updateCustomIoBrokerState(
-                              state,
-                              this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient)?.[attribute],
-                          );
-                      },
+                              return converted !== current;
+                          },
+                      ),
             });
         }
     }
@@ -325,25 +336,20 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
                 attributeName: 'mptzPosition',
                 convertValue: (position?: CameraAvSettingsUserLevelManagement.Mptz) => position?.[field],
                 common: limits,
-                changeHandler: async value => {
-                    const converted = integerOf(value, limits);
-                    const current = this.appEndpoint.maybeStateOf(
-                        CameraAvSettingsUserLevelManagementClient,
-                    )?.mptzPosition;
-                    if (converted === undefined) {
-                        this.#warnInvalid(state, value);
-                    } else {
-                        await this.#movePtz(field, converted);
-                        if (converted !== current?.[field]) {
-                            return;
+                changeHandler: this.#writeHandler(
+                    state,
+                    () => this.appEndpoint.maybeStateOf(CameraAvSettingsUserLevelManagementClient)?.mptzPosition,
+                    async (value, current) => {
+                        const converted = integerOf(value, limits);
+                        if (converted === undefined) {
+                            this.#warnInvalid(state, value);
+                            return false;
                         }
-                    }
-                    // The camera reports no change, so the state would keep the written value unacknowledged
-                    await this.updateCustomIoBrokerState(
-                        state,
-                        this.appEndpoint.maybeStateOf(CameraAvSettingsUserLevelManagementClient)?.mptzPosition,
-                    );
-                },
+                        // Another write to the axis in the same move can have replaced this value
+                        const sent = await this.#movePtz(field, converted);
+                        return sent?.[field] !== undefined && sent[field] !== current?.[field];
+                    },
+                ),
             });
         }
         if (axes.length > 0) {
@@ -383,29 +389,59 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         }
     }
 
-    /** Collects the axes written within {@link PTZ_COLLECT_MS} and resolves once the camera answered the move. */
-    #movePtz(field: PtzField, value: number): Promise<void> {
+    /**
+     * The change handler of a state the camera reports back. `attempt` gets the camera's value before the write and
+     * resolves true only when the camera accepted a change, which its report then shows. Otherwise the camera's value
+     * is shown again, so that the state does not keep an unacknowledged value.
+     */
+    #writeHandler<V>(
+        state: string,
+        currentValue: () => V | undefined,
+        attempt: (value: unknown, current: V | undefined) => Promise<boolean>,
+    ): (value: unknown) => Promise<void> {
+        return async value => {
+            let reported = false;
+            try {
+                reported = await attempt(value, currentValue());
+            } catch (error) {
+                this.#warnRefused(`set ${state} to ${JSON.stringify(value)}`, error);
+            }
+            const current = currentValue();
+            if (reported || this.#destroyed || current === undefined) {
+                return;
+            }
+            await this.updateCustomIoBrokerState(state, current);
+        };
+    }
+
+    /**
+     * Collects the axes written within {@link PTZ_COLLECT_MS} into one move. Resolves with the position the camera
+     * accepted, or undefined when it refused or nothing was sent.
+     */
+    #movePtz(field: PtzField, value: number): Promise<CameraAvSettingsUserLevelManagement.Mptz | undefined> {
         if (this.#destroyed) {
-            return Promise.resolve();
+            return Promise.resolve(undefined);
         }
         this.#pendingPtz[field] = value;
         if (this.#ptzMove !== undefined) {
             return this.#ptzMove.done;
         }
-        const { promise: done, resolver: resolve } = createPromise<void>();
-        const send = (): void => {
+        const { promise: done, resolver: resolve } = createPromise<
+            CameraAvSettingsUserLevelManagement.Mptz | undefined
+        >();
+        const timer = this.#adapter.setTimeout(() => {
             this.#ptzMove = undefined;
             const position = this.#pendingPtz;
             this.#pendingPtz = {};
             // Never rejects: a refused move is logged
-            void this.#sendPtzPosition(position).finally(resolve);
-        };
-        const timer = this.#adapter.setTimeout(send, PTZ_COLLECT_MS);
-        this.#ptzMove = { timer, done, resolve };
-        // No timer while the adapter stops
+            void this.#sendPtzPosition(position).then(accepted => resolve(accepted ? position : undefined));
+        }, PTZ_COLLECT_MS);
         if (!timer) {
-            send();
+            // The adapter is unloading, so the node is closing
+            this.#pendingPtz = {};
+            return Promise.resolve(undefined);
         }
+        this.#ptzMove = { timer, done, resolve };
         return done;
     }
 
@@ -413,11 +449,13 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         this.#adapter.log.warn(`${this.name}: ${JSON.stringify(value)} is no valid value for ${state}`);
     }
 
-    async #sendPtzPosition(position: CameraAvSettingsUserLevelManagement.Mptz): Promise<void> {
+    async #sendPtzPosition(position: CameraAvSettingsUserLevelManagement.Mptz): Promise<boolean> {
         try {
             await this.appEndpoint.commandsOf(CameraAvSettingsUserLevelManagementClient).mptzSetPosition(position);
+            return true;
         } catch (error) {
-            this.#warnPtzFailure(`move to ${JSON.stringify(position)}`, error);
+            this.#warnRefused(`move to ${JSON.stringify(position)}`, error);
+            return false;
         }
     }
 
@@ -430,11 +468,11 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         try {
             await this.appEndpoint.commandsOf(CameraAvSettingsUserLevelManagementClient).mptzMoveToPreset({ presetId });
         } catch (error) {
-            this.#warnPtzFailure(`move to preset ${presetId}`, error);
+            this.#warnRefused(`move to preset ${presetId}`, error);
         }
     }
 
-    #warnPtzFailure(what: string, error: unknown): void {
+    #warnRefused(what: string, error: unknown): void {
         const reason =
             StatusResponseError.of(error)?.code === Status.Busy
                 ? 'it is still moving, try again once ptzMoving is false'
@@ -588,11 +626,6 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
 
     async initializeStates(): Promise<void> {
         await super.initializeStates();
-        if (!this.#hasSnapshots) {
-            await this.#adapter.extendObjectAsync(`${this.baseId}.URL`, {
-                common: { desc: 'Stays empty: the camera cannot take snapshots' },
-            });
-        }
         // Zones report only changes, so they start without motion
         for (const { zoneId } of this.#zones) {
             await this.#updateCustomValue(cameraZoneStateName(zoneId), this.#triggeredZones.has(zoneId));
@@ -607,7 +640,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         if (move !== undefined) {
             this.#adapter.clearTimeout(move.timer);
             this.#ptzMove = undefined;
-            move.resolve();
+            move.resolve(undefined);
         }
         await super.destroy(options);
     }

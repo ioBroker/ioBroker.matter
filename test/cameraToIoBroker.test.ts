@@ -328,19 +328,15 @@ class CameraTestAdapter extends MockControllerAdapter {
         };
     }
 
-    async setForeignObjectAsync(id: string, obj: ioBroker.SettableObject): Promise<void> {
-        const key = id.startsWith(`${this.namespace}.`) ? id.substring(this.namespace.length + 1) : id;
-        this.objects.set(key, { ...obj, _id: id } as unknown as ioBroker.Object);
-    }
-
     /** js-controller merges `common.states` deeply, so a value missing from the new list stays. */
     async extendObjectAsync(id: string, obj: Partial<ioBroker.Object>): Promise<void> {
         const previous: unknown = (await this.getObjectAsync(id))?.common.states;
         await super.extendObjectAsync(id, obj);
-        const merged = await this.getObjectAsync(id);
+        const merged = await this.getForeignObjectAsync(id);
         const states: unknown = merged?.common.states;
         if (merged && isStatesRecord(previous) && isStatesRecord(states)) {
             merged.common.states = { ...previous, ...states };
+            await this.setForeignObjectAsync(id, merged);
         }
     }
 
@@ -372,6 +368,8 @@ interface CameraWrites {
     commands: { name: string; request: unknown }[];
     /** The status the camera answers commands with; success when unset. */
     commandStatus?: Status;
+    /** The status the camera answers attribute writes with; success when unset. */
+    writeStatus?: Status;
 }
 
 /** Catches what the mapping sends to the camera, which is offline in these tests. */
@@ -383,6 +381,9 @@ function catchCameraWrites(endpoint: Endpoint): CameraWrites {
     };
     target.setStateOf = async (_type, values) => {
         writes.attributes.push(values);
+        if (writes.writeStatus !== undefined) {
+            throw new StatusResponseError('refused', writes.writeStatus);
+        }
     };
     target.commandsOf = () =>
         new Proxy(
@@ -439,23 +440,26 @@ async function withCamera(
     action: (device: GenericDeviceToIoBroker, adapter: CameraTestAdapter, writes: CameraWrites) => Promise<void>,
 ): Promise<void> {
     await withCameraPeer(options, async (peer, adapter) => {
-        const endpoint = peer.endpoints.for(1);
-        await adapter.extendObjectAsync(BASE_ID, { type: 'device', common: { name: 'camera' }, native: {} });
-        const device = await ioBrokerDeviceFabric(
-            peer,
-            endpoint,
-            peer,
-            adapter as unknown as ioBroker.Adapter,
-            BASE_ID,
-            'controller.node.info.connection',
-            'camera',
-        );
+        const device = await mapCamera(peer, adapter);
         try {
-            await action(device, adapter, catchCameraWrites(endpoint));
+            await action(device, adapter, catchCameraWrites(peer.endpoints.for(1)));
         } finally {
             await device.destroy();
         }
     });
+}
+
+async function mapCamera(peer: ClientNode, adapter: CameraTestAdapter): Promise<GenericDeviceToIoBroker> {
+    await adapter.extendObjectAsync(BASE_ID, { type: 'device', common: { name: 'camera' }, native: {} });
+    return ioBrokerDeviceFabric(
+        peer,
+        peer.endpoints.for(1),
+        peer,
+        adapter as unknown as ioBroker.Adapter,
+        BASE_ID,
+        'controller.node.info.connection',
+        'camera',
+    );
 }
 
 const CAMERA = 0x142;
@@ -569,7 +573,7 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             expect(common('nightVision').states).to.deep.equal({ '0': 'Off', '1': 'On', '2': 'Auto' });
             expect(common('ptzPreset').states).to.deep.equal({ '1': 'Door', '2': 'Preset 2' });
             expect(common('zone1').desc).to.match(/^Motion in zone "Garden"\. .*trigger/);
-            expect(common('URL').desc).to.equal(undefined);
+            expect(common('URL').desc).to.equal('The file of the last snapshot');
         });
     }).timeout(20000);
 
@@ -691,7 +695,7 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             },
         );
     }).timeout(20000);
-    it('keeps motion while the camera reconnects, as missed events are replayed', async () => {
+    it('keeps the zone states while the node is Reconnecting', async () => {
         await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
             await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { zone: 1, reason: 0 });
             device.node.lifecycle.connectionStateChanged.emit(NodeConnectionState.Reconnecting);
@@ -736,6 +740,13 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
 
             await write(adapter, 'ptzZoom', 3);
             expect(writes.commands[1]).to.deep.equal({ name: 'mptzSetPosition', request: { zoom: 3 } });
+
+            // The current pan and then a new one in the same move: the camera moves to the new one, so the state
+            // keeps the last written value until the camera reports
+            adapter.states.set(`${BASE_ID}.ptzPan`, { val: 20, ack: false, ts: Date.now() } as ioBroker.State);
+            await Promise.all([write(adapter, 'ptzPan', 10), write(adapter, 'ptzPan', 20)]);
+            expect(writes.commands[2]).to.deep.equal({ name: 'mptzSetPosition', request: { pan: 20 } });
+            expect(adapter.states.get(`${BASE_ID}.ptzPan`)).to.include({ val: 20, ack: false });
         });
     }).timeout(20000);
 
@@ -797,7 +808,6 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
                 { presetId: 1, name: 'Door', settings: {} },
                 { presetId: 3, name: 'Garage', settings: {} },
             ]);
-            // Preset 2 is gone
             const common = adapter.objects.get(`${BASE_ID}.ptzPreset`)!.common as ioBroker.StateCommon;
             expect(common.states).to.deep.equal({ '1': 'Door', '3': 'Garage' });
 
@@ -820,7 +830,7 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
         });
     }).timeout(20000);
 
-    it('shows the value of the camera again after an invalid write or one that changes nothing', async () => {
+    it('shows the value of the camera with ack after every write that the camera does not report back', async () => {
         await withCamera({ deviceType: CAMERA }, async (_device, adapter, writes) => {
             const writeUnacked = async (name: string, val: ioBroker.StateValue): Promise<void> => {
                 adapter.states.set(`${BASE_ID}.${name}`, { val, ack: false, ts: Date.now() } as ioBroker.State);
@@ -828,6 +838,7 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             };
             const stateOf = (name: string): ioBroker.State | undefined => adapter.states.get(`${BASE_ID}.${name}`);
 
+            // Invalid values
             await writeUnacked('speakerVolume', 'loud');
             expect(stateOf('speakerVolume')).to.include({ val: 40, ack: true });
             await writeUnacked('privacyLivestream', 'yes');
@@ -837,36 +848,76 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             await writeUnacked('ptzTilt', 'up');
             expect(stateOf('ptzTilt')).to.include({ val: -5, ack: true });
 
-            // Zoom 0 is clamped to 1, which the camera already has, so it reports no change
+            // Values the camera already has: zoom 0 is clamped to 1
             await writeUnacked('ptzZoom', 0);
             expect(writes.commands).to.deep.equal([{ name: 'mptzSetPosition', request: { zoom: 1 } }]);
             expect(stateOf('ptzZoom')).to.include({ val: 1, ack: true });
-
-            // The volume the camera already has
             await writeUnacked('speakerVolume', 40);
             expect(stateOf('speakerVolume')).to.include({ val: 40, ack: true });
 
-            // A write the camera reports back stays as written until the report arrives
+            // Changes the camera refuses
+            writes.writeStatus = Status.ConstraintError;
+            await writeUnacked('speakerVolume', 120);
+            expect(stateOf('speakerVolume')).to.include({ val: 40, ack: true });
+            writes.commandStatus = Status.Busy;
+            await writeUnacked('ptzPan', 20);
+            expect(stateOf('ptzPan')).to.include({ val: 10, ack: true });
+            expect(adapter.errors).to.deep.equal([]);
+
+            // An accepted change stays as written until the camera reports it
+            writes.writeStatus = undefined;
+            writes.commandStatus = undefined;
             await writeUnacked('speakerVolume', 120);
             expect(stateOf('speakerVolume')).to.include({ val: 120, ack: false });
+            await writeUnacked('ptzPan', 20);
+            expect(stateOf('ptzPan')).to.include({ val: 20, ack: false });
         });
     }).timeout(20000);
 
-    it('moves at once when the adapter gives no timer', async () => {
+    it('sends no move while the adapter unloads', async () => {
         await withCamera({ deviceType: CAMERA }, async (_device, adapter, writes) => {
             adapter.timersStopped = true;
+            adapter.states.set(`${BASE_ID}.ptzPan`, { val: 20, ack: false, ts: Date.now() } as ioBroker.State);
             await write(adapter, 'ptzPan', 20);
-            expect(writes.commands).to.deep.equal([{ name: 'mptzSetPosition', request: { pan: 20 } }]);
+            expect(writes.commands).to.deep.equal([]);
+            expect(adapter.states.get(`${BASE_ID}.ptzPan`)).to.include({ val: 10, ack: true });
+        });
+    }).timeout(20000);
+
+    it('describes the URL by whether the camera takes snapshots', async () => {
+        await withCameraPeer({ deviceType: CAMERA }, async (peer, adapter) => {
+            // An object from a time the camera had no snapshots yet
+            await adapter.setForeignObjectAsync(`${BASE_ID}.URL`, {
+                type: 'state',
+                common: {
+                    name: 'URL',
+                    type: 'string',
+                    role: 'link.camera',
+                    read: true,
+                    write: false,
+                    desc: 'Stays empty: the camera cannot take snapshots',
+                },
+                native: {},
+            });
+            const device = await mapCamera(peer, adapter);
+            try {
+                expect(adapter.objects.get(`${BASE_ID}.URL`)?.common.desc).to.equal('The file of the last snapshot');
+            } finally {
+                await device.destroy();
+            }
         });
     }).timeout(20000);
 
     it('drops a move still being collected when the mapping ends', async () => {
         await withCamera({ deviceType: CAMERA }, async (device, adapter, writes) => {
+            adapter.states.set(`${BASE_ID}.ptzPan`, { val: 20, ack: false, ts: Date.now() } as ioBroker.State);
             const move = write(adapter, 'ptzPan', 20);
             await device.destroy();
             await move;
             await new Promise(resolve => setTimeout(resolve, 150));
             expect(writes.commands).to.deep.equal([]);
+            // The mapping writes no state after it ended
+            expect(adapter.states.get(`${BASE_ID}.ptzPan`)).to.include({ val: 20, ack: false });
         });
     }).timeout(20000);
 

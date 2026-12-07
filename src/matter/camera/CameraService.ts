@@ -82,7 +82,10 @@ export interface CameraServiceOptions {
     fabricIndex: FabricIndex;
     /** This controller's node id on the fabric. */
     localNodeId(): NodeId;
-    /** The commissioned node with this id, if the controller knows it. */
+    /**
+     * The commissioned node with this id, if the controller knows it. Reports arrive from the start, so this must
+     * find a node before its ioBroker structure is built; an unknown node counts as having no camera.
+     */
     node(nodeId: NodeId): ClientNode | undefined;
     /** Pushes this controller's time to the node; cameras refuse STUN/TURN servers while their clock is unset. */
     syncTime(nodeId: NodeId): Promise<void>;

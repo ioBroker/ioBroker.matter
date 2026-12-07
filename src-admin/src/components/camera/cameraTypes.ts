@@ -1,6 +1,7 @@
 // The parts of the matterjs-server camera API (schema 14) the admin GUI uses.
 // Ported from matter-js/matterjs-server (@matter-server/ws-client models), Apache-2.0,
 // Copyright 2025-2026 Open Home Foundation.
+// SPDX-License-Identifier: Apache-2.0
 //
 // The backend keeps the full set in src/matter/camera/wireTypes.ts; the two projects are compiled separately, so
 // keep these in sync by hand. Node ids travel as numbers, or as decimal strings when they exceed 2^53.
@@ -143,9 +144,12 @@ export interface CameraSessionEndedData {
     node_id: CameraNodeId;
     endpoint_id: number;
     webrtc_session_id: number;
-    cause: 'peer' | 'other_connection' | 'camera_restarted' | 'camera_dropped' | 'node_removed';
+    /** `released`: the adapter ended the session, as this page's subscription went away. */
+    cause: 'peer' | 'other_connection' | 'camera_restarted' | 'camera_dropped' | 'node_removed' | 'released';
     reason?: number;
     client_session_key?: string;
+    /** The page whose `camera_stop_stream` ended the session. */
+    requested_by?: string;
 }
 
 export interface CameraStreamEvictedData {
@@ -205,6 +209,11 @@ export interface CameraCommands {
         };
         result: null;
     };
+    /** The adapter's own: ends every session of the page that sends it. */
+    release_owner: {
+        args: Record<string, never>;
+        result: null;
+    };
 }
 
 export type CameraCommandName = keyof CameraCommands;
@@ -217,6 +226,7 @@ export const CAMERA_COMMAND_MESSAGES: Record<CameraCommandName, string> = {
     camera_release_stream: 'controllerCameraReleaseStream',
     camera_provide_answer: 'controllerCameraProvideAnswer',
     camera_provide_ice_candidates: 'controllerCameraProvideIceCandidates',
+    release_owner: 'controllerCameraReleaseOwner',
 };
 
 /** The camera, the request or the offer rules the stream out; `details.reason` says which. */

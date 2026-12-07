@@ -1,5 +1,6 @@
 // Ported from matter-js/matterjs-server (dashboard `components/webrtc-stream-view.ts`), Apache-2.0,
 // Copyright 2025-2026 Open Home Foundation.
+// SPDX-License-Identifier: Apache-2.0
 //
 // Upstream this logic lives in a Lit element; here it is a plain class the React camera dialog drives. The browser
 // is the WebRTC peer of the camera: the backend allocates the streams and relays the signalling, the media flows

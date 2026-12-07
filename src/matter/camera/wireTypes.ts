@@ -1,5 +1,6 @@
 // Ported from matter-js/matterjs-server (@matter-server/ws-client models), Apache-2.0,
 // Copyright 2025-2026 Open Home Foundation.
+// SPDX-License-Identifier: Apache-2.0
 //
 // The camera and WebRTC part of the matterjs-server WebSocket API (schema 14). The adapter keeps the same
 // argument and result shapes for its `controllerCamera*` messages, so the ported code runs unchanged.

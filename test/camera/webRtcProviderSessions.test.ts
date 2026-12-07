@@ -1,5 +1,6 @@
 // Ported from matter-js/matterjs-server (@matter-server/ws-controller tests), Apache-2.0,
 // Copyright 2025-2026 Open Home Foundation.
+// SPDX-License-Identifier: Apache-2.0
 import { expect } from 'chai';
 import type { WebRtcCallbackData } from '../../src/matter/camera/wireTypes';
 import { EndpointNumber, FabricIndex, NodeId } from '@matter/main';

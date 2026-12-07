@@ -1,5 +1,6 @@
 // Ported from matter-js/matterjs-server (@matter-server/ws-controller), Apache-2.0,
 // Copyright 2025-2026 Open Home Foundation.
+// SPDX-License-Identifier: Apache-2.0
 
 import type { FabricIndex, NodeId } from '@matter/main';
 import type { PeerAddress } from '@matter/main/protocol';

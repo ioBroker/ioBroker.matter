@@ -1,92 +1,431 @@
-import { deepStrictEqual, strictEqual } from 'node:assert';
-import type { Endpoint } from '@matter/main';
+import { expect } from 'chai';
 import {
-    type CameraControllerEndpoint,
+    Crypto,
+    Endpoint,
+    EndpointNumber,
+    Entropy,
+    Environment,
+    FabricIndex,
+    MockCrypto,
+    MockStorageService,
+    Network,
+    NetworkSimulator,
+    NodeId,
+    ServerNode,
+} from '@matter/main';
+import { WebRtcTransportRequestorServer } from '@matter/main/behaviors/web-rtc-transport-requestor';
+import { Status, StatusResponseError, StreamUsage } from '@matter/main/types';
+import type { CameraGuiEvent } from '../../src/ioBrokerTypes';
+import {
+    CameraControllerEndpoint,
     CameraService,
-    type CameraGuiEvent,
     isCameraMessageCommand,
     toGuiValue,
+    type CameraMessageResponse,
 } from '../../src/matter/camera/CameraService';
-import { ServerErrorCode } from '../../src/matter/camera/ServerError';
+import type { CameraDeviceIo, CameraState } from '../../src/matter/camera/CameraStreamManager';
+import { ServerError, ServerErrorCode } from '../../src/matter/camera/ServerError';
+import { ENDPOINT, NODE, STATE, VIDEO_OFFER } from './cameraStreamManager.test';
+import { MockTime } from './mockTime';
 
-/** A service without a controller behind it: enough for what is answered before a node is reached. */
-function detachedService(): { service: CameraService; events: CameraGuiEvent[] } {
-    const events = new Array<CameraGuiEvent>();
-    const service = new CameraService({
-        requestor: {} as Endpoint<CameraControllerEndpoint>,
-        fabricIndex: 1 as never,
-        localNodeId: () => 1n as never,
-        node: () => undefined,
-        syncTime: async () => {},
-        formatNode: nodeId => String(nodeId),
-        sendToGui: async event => {
-            events.push(event);
-        },
-    });
-    return { service, events };
+interface Invoked {
+    command: string;
+    fields: Record<string, unknown>;
 }
 
+/** A camera that answers every allocation and offer; `respond` can answer a command first. */
+function fakeCamera(
+    state: CameraState,
+    respond?: (invoked: Invoked) => unknown,
+): { io: CameraDeviceIo; invoked: Invoked[] } {
+    const invoked = new Array<Invoked>();
+    let nextSessionId = 42;
+    const io: CameraDeviceIo = {
+        readCameraState: async () => state,
+        readWebRtcSessions: async () => [],
+        abandonSession: async () => {},
+        missingCameraClusters: async () => [],
+        invoke: async args => {
+            const entry = { command: args.command, fields: args.fields };
+            invoked.push(entry);
+            const answer = respond?.(entry);
+            if (answer !== undefined) {
+                return answer;
+            }
+            switch (args.command) {
+                case 'videoStreamAllocate':
+                    return { videoStreamId: 9 };
+                case 'provideOffer': {
+                    const webRtcSessionId = nextSessionId++;
+                    args.sessionEstablishing?.(webRtcSessionId);
+                    return { webRtcSessionId };
+                }
+            }
+            return undefined;
+        },
+    };
+    return { io, invoked };
+}
+
+async function requestorNode(): Promise<{ node: ServerNode; requestor: Endpoint<CameraControllerEndpoint> }> {
+    MockTime.reset();
+    const env = new Environment('camera-service-test');
+    const crypto = MockCrypto();
+    env.set(Entropy, crypto);
+    env.set(Crypto, crypto);
+    new MockStorageService(env);
+    env.set(Network, new NetworkSimulator().addHost(0x81));
+    const node = new ServerNode(ServerNode.RootEndpoint, { environment: env });
+    const requestor = await node.add(new Endpoint(CameraControllerEndpoint, { id: 'camera-controller' }));
+    await node.start();
+    if (!node.lifecycle.isOnline) {
+        await node.lifecycle.online;
+    }
+    return { node, requestor };
+}
+
+const LOCAL_NODE = NodeId(100);
+const FABRIC = FabricIndex(1);
+
 describe('CameraService', () => {
+    let node: ServerNode;
+    let requestor: Endpoint<CameraControllerEndpoint>;
+    let events: CameraGuiEvent[];
+
+    beforeEach(async () => {
+        ({ node, requestor } = await requestorNode());
+        events = new Array<CameraGuiEvent>();
+    });
+
+    afterEach(async () => {
+        try {
+            await node.close();
+        } finally {
+            MockTime.disable();
+        }
+    });
+
+    function serviceWith(io?: CameraDeviceIo): CameraService {
+        return new CameraService({
+            requestor,
+            fabricIndex: FABRIC,
+            localNodeId: () => LOCAL_NODE,
+            node: () => undefined,
+            syncTime: async () => {},
+            formatNode: nodeId => String(nodeId),
+            sendToGui: event => {
+                events.push(event);
+            },
+            ...(io === undefined ? {} : { deviceIo: io }),
+        });
+    }
+
+    function startStream(service: CameraService, owner: string, key: string): Promise<CameraMessageResponse> {
+        return service.handleMessage('controllerCameraStartStream', {
+            owner,
+            args: {
+                node_id: String(NODE),
+                endpoint_id: ENDPOINT,
+                stream_usage: 'LiveView',
+                sdp: VIDEO_OFFER,
+                video: {},
+                audio: false,
+                client_session_key: key,
+            },
+        });
+    }
+
+    function sessionIdOf(response: CameraMessageResponse): unknown {
+        if (!('result' in response) || typeof response.result !== 'object' || response.result === null) {
+            throw new Error(`no result: ${JSON.stringify(response)}`);
+        }
+        return 'webrtc_session_id' in response.result ? response.result.webrtc_session_id : undefined;
+    }
+
+    /** The response of a start goes out first; the session's held events follow on the next turn. */
+    async function heldEventsSent(): Promise<void> {
+        await new Promise(resolve => setImmediate(resolve));
+    }
+
+    function endSessionsOf(invoked: Invoked[]): unknown[] {
+        return invoked.filter(entry => entry.command === 'endSession').map(entry => entry.fields.webRtcSessionId);
+    }
+
     describe('toGuiValue', () => {
         it('turns a bigint into a number while it is exact, and into a decimal string beyond', () => {
-            strictEqual(toGuiValue(42n), 42);
-            strictEqual(toGuiValue(BigInt(Number.MAX_SAFE_INTEGER) + 1n), '9007199254740992');
-            strictEqual(toGuiValue(18446744073709551615n), '18446744073709551615');
+            expect(toGuiValue(42n)).to.equal(42);
+            expect(toGuiValue(BigInt(Number.MAX_SAFE_INTEGER) + 1n)).to.equal('9007199254740992');
+            expect(toGuiValue(18446744073709551615n)).to.equal('18446744073709551615');
         });
 
         it('converts nested objects and lists, and leaves other values as they are', () => {
-            deepStrictEqual(
+            expect(
                 toGuiValue({ node_id: 5n, list: [1n, 'a', null], nested: { flag: true, missing: undefined } }),
-                { node_id: 5, list: [1, 'a', null], nested: { flag: true, missing: undefined } },
-            );
+            ).to.deep.equal({ node_id: 5, list: [1, 'a', null], nested: { flag: true, missing: undefined } });
         });
     });
 
     describe('isCameraMessageCommand', () => {
         it('accepts the camera messages and nothing else', () => {
-            strictEqual(isCameraMessageCommand('controllerCameraStartStream'), true);
-            strictEqual(isCameraMessageCommand('controllerCameraProvideIceCandidates'), true);
-            strictEqual(isCameraMessageCommand('controllerCamera'), false);
-            strictEqual(isCameraMessageCommand('controllerIdentify'), false);
+            expect(isCameraMessageCommand('controllerCameraStartStream')).to.equal(true);
+            expect(isCameraMessageCommand('controllerCameraProvideIceCandidates')).to.equal(true);
+            expect(isCameraMessageCommand('controllerCameraReleaseOwner')).to.equal(true);
+            expect(isCameraMessageCommand('controllerCamera')).to.equal(false);
+            expect(isCameraMessageCommand('controllerIdentify')).to.equal(false);
         });
     });
 
     describe('handleMessage', () => {
         it('refuses a message without an owner', async () => {
-            const { service } = detachedService();
-            const response = await service.handleMessage('controllerCameraGetCapabilities', {
+            const response = await serviceWith().handleMessage('controllerCameraGetCapabilities', {
                 args: { node_id: '1', endpoint_id: 1 },
             });
-            strictEqual('errorCode' in response && response.errorCode, ServerErrorCode.InvalidArguments);
+            expect(response).to.include({ errorCode: ServerErrorCode.InvalidArguments });
         });
 
         it('refuses an owner longer than one admin page id needs', async () => {
-            const { service } = detachedService();
-            const response = await service.handleMessage('controllerCameraGetCapabilities', {
+            const response = await serviceWith().handleMessage('controllerCameraGetCapabilities', {
                 owner: 'x'.repeat(65),
                 args: { node_id: '1', endpoint_id: 1 },
             });
-            strictEqual('errorCode' in response && response.errorCode, ServerErrorCode.InvalidArguments);
+            expect(response).to.include({ errorCode: ServerErrorCode.InvalidArguments });
         });
 
         it('reports a node the controller does not know, with the node id given as a decimal string', async () => {
-            const { service } = detachedService();
-            const response = await service.handleMessage('controllerCameraGetCapabilities', {
+            const response = await serviceWith().handleMessage('controllerCameraGetCapabilities', {
                 owner: 'gui-test',
                 args: { node_id: '9007199254740993', endpoint_id: 1 },
             });
-            strictEqual('errorCode' in response && response.errorCode, ServerErrorCode.NodeNotExists);
+            expect(response).to.include({ errorCode: ServerErrorCode.NodeNotExists });
         });
 
-        it('answers nothing once closed', async () => {
-            const { service, events } = detachedService();
-            await service.close();
-            const response = await service.handleMessage('controllerCameraGetCapabilities', {
+        it('answers with the camera error, its text taken from the JSON details', async () => {
+            const { io } = fakeCamera(STATE);
+            io.readCameraState = async () => {
+                throw ServerError.cameraNotSupported({ missingClusters: [0x0553] });
+            };
+            const response = await serviceWith(io).handleMessage('controllerCameraGetCapabilities', {
                 owner: 'gui-test',
-                args: { node_id: '1', endpoint_id: 1 },
+                args: { node_id: String(NODE), endpoint_id: ENDPOINT },
             });
-            strictEqual('errorCode' in response && response.errorCode, ServerErrorCode.SDKStackError);
-            deepStrictEqual(events, []);
+            if (!('error' in response)) {
+                throw new Error('expected an error');
+            }
+            expect(response.errorCode).to.equal(ServerErrorCode.CameraNotSupported);
+            expect(response.details).to.be.a('string');
+            expect(JSON.parse(response.details ?? '')).to.include({ message: response.error });
+            expect(response.error).to.not.include('{');
+        });
+
+        it('answers any other failure as a stack error with its message', async () => {
+            const { io } = fakeCamera(STATE);
+            io.readCameraState = async () => {
+                throw new Error('read failed');
+            };
+            const response = await serviceWith(io).handleMessage('controllerCameraGetCapabilities', {
+                owner: 'gui-test',
+                args: { node_id: String(NODE), endpoint_id: ENDPOINT },
+            });
+            expect(response).to.deep.equal({ error: 'read failed', errorCode: ServerErrorCode.SDKStackError });
+        });
+
+        it('starts nothing once closed', async () => {
+            const { io, invoked } = fakeCamera(STATE);
+            const service = serviceWith(io);
+            await service.close();
+            const response = await startStream(service, 'gui-a', 'gui-a-1');
+            expect(response).to.include({ errorCode: ServerErrorCode.SDKStackError });
+            expect(invoked).to.deep.equal([]);
+        });
+    });
+
+    describe('events to the GUI', () => {
+        it('forwards the signalling of a camera once initialized, with the node id as a number', async () => {
+            const service = serviceWith();
+            const session = {
+                id: 7,
+                peerNodeId: NodeId(42n),
+                peerEndpointId: EndpointNumber(1),
+                streamUsage: StreamUsage.LiveView,
+                metadataEnabled: false,
+                videoStreams: [10],
+                fabricIndex: FABRIC,
+            };
+            const answer = async (): Promise<void> =>
+                await requestor.act(async agent => {
+                    const server = agent.get(WebRtcTransportRequestorServer);
+                    await server.upsertSession(session);
+                    server.events.answer.emit(session, 'v=0');
+                });
+
+            await answer();
+            expect(events).to.deep.equal([]);
+
+            await service.initialize();
+            await answer();
+            expect(events).to.deep.equal([
+                {
+                    event: 'webrtc_callback',
+                    data: {
+                        event_type: 'answer',
+                        webrtc_session_id: 7,
+                        node_id: 42,
+                        endpoint_id: 1,
+                        fabric_index: 1,
+                        data: { sdp: 'v=0' },
+                    },
+                },
+            ]);
+        });
+
+        it("sends the end of a removed node's session to the page that owns it", async () => {
+            const { io } = fakeCamera(STATE);
+            const service = serviceWith(io);
+            await service.initialize();
+            const started = await startStream(service, 'gui-a', 'gui-a-1');
+            await heldEventsSent();
+
+            service.nodeRemoved(NODE);
+
+            expect(events).to.deep.equal([
+                {
+                    event: 'camera_session_ended',
+                    owner: 'gui-a',
+                    data: {
+                        node_id: 5,
+                        endpoint_id: 1,
+                        webrtc_session_id: sessionIdOf(started),
+                        cause: 'node_removed',
+                        client_session_key: 'gui-a-1',
+                    },
+                },
+            ]);
+        });
+
+        it('tells every page about a stream it evicted to make room', async () => {
+            const foreignSnapshot = {
+                snapshotStreamId: 6,
+                overlays: { watermarkEnabled: undefined, osdEnabled: undefined },
+                imageCodec: 0,
+                minResolution: { width: 1920, height: 1080 },
+                maxResolution: { width: 1920, height: 1080 },
+                quality: 90,
+                referenceCount: 0,
+                frameRate: 1,
+                encodedPixels: true,
+                hardwareEncoder: true,
+            };
+            let freed = false;
+            const { io } = fakeCamera({ ...STATE, allocatedSnapshotStreams: [foreignSnapshot] }, invoked => {
+                if (invoked.command === 'snapshotStreamDeallocate') {
+                    freed = true;
+                }
+                if (invoked.command === 'videoStreamAllocate' && !freed) {
+                    throw StatusResponseError.create(Status.ResourceExhausted);
+                }
+                return undefined;
+            });
+            const service = serviceWith(io);
+            await service.initialize();
+
+            const started = await startStream(service, 'gui-a', 'gui-a-1');
+
+            expect(started).to.have.property('result');
+            expect(events).to.deep.equal([
+                {
+                    event: 'camera_stream_evicted',
+                    data: { node_id: 5, endpoint_id: 1, kind: 'snapshot', stream_id: 6 },
+                },
+            ]);
+        });
+
+        it('sends nothing once closed', async () => {
+            const { io } = fakeCamera(STATE);
+            const service = serviceWith(io);
+            await service.initialize();
+            await startStream(service, 'gui-a', 'gui-a-1');
+            await heldEventsSent();
+            await service.close();
+            events.length = 0;
+
+            service.nodeRemoved(NODE);
+            await requestor.act(agent =>
+                agent.get(WebRtcTransportRequestorServer).events.end.emit(
+                    {
+                        id: 50,
+                        peerNodeId: NODE,
+                        peerEndpointId: ENDPOINT,
+                        streamUsage: StreamUsage.LiveView,
+                        metadataEnabled: false,
+                        fabricIndex: FABRIC,
+                    },
+                    0,
+                ),
+            );
+
+            expect(events).to.deep.equal([]);
+        });
+    });
+
+    describe('releasing the sessions of a page', () => {
+        it('ends only the sessions of the page that went away', async () => {
+            const { io, invoked } = fakeCamera(STATE);
+            const service = serviceWith(io);
+            const first = await startStream(service, 'gui-a', 'gui-a-1');
+            const second = await startStream(service, 'gui-b', 'gui-b-1');
+
+            await service.releaseSessions('gui-a');
+
+            expect(endSessionsOf(invoked)).to.deep.equal([sessionIdOf(first)]);
+            await service.releaseSessions('gui-b');
+            expect(endSessionsOf(invoked)).to.deep.equal([sessionIdOf(first), sessionIdOf(second)]);
+        });
+
+        it('ends the sessions of every page without an owner', async () => {
+            const { io, invoked } = fakeCamera(STATE);
+            const service = serviceWith(io);
+            const first = await startStream(service, 'gui-a', 'gui-a-1');
+            const second = await startStream(service, 'gui-b', 'gui-b-1');
+
+            await service.releaseSessions();
+
+            expect(endSessionsOf(invoked)).to.have.members([sessionIdOf(first), sessionIdOf(second)]);
+        });
+
+        it('tells the page whose sessions the adapter released', async () => {
+            const { io } = fakeCamera(STATE);
+            const service = serviceWith(io);
+            const first = await startStream(service, 'gui-a', 'gui-a-1');
+            await startStream(service, 'gui-b', 'gui-b-1');
+            await heldEventsSent();
+
+            await service.releaseSessions('gui-a');
+
+            expect(events).to.deep.equal([
+                {
+                    event: 'camera_session_ended',
+                    owner: 'gui-a',
+                    data: {
+                        node_id: 5,
+                        endpoint_id: 1,
+                        webrtc_session_id: sessionIdOf(first),
+                        cause: 'released',
+                        client_session_key: 'gui-a-1',
+                    },
+                },
+            ]);
+        });
+
+        it('ends the sessions of the page that sends release_owner', async () => {
+            const { io, invoked } = fakeCamera(STATE);
+            const service = serviceWith(io);
+            const first = await startStream(service, 'gui-a', 'gui-a-1');
+            await startStream(service, 'gui-b', 'gui-b-1');
+
+            const response = await service.handleMessage('controllerCameraReleaseOwner', { owner: 'gui-a', args: {} });
+
+            expect(response).to.deep.equal({ result: null });
+            expect(endSessionsOf(invoked)).to.deep.equal([sessionIdOf(first)]);
         });
     });
 });

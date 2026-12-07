@@ -166,7 +166,7 @@ async function cameraSupportOf(seed: CameraSeed): Promise<GenericDeviceToIoBroke
 
     const controller = await createControllerNode(environment);
     const adapter = new MockControllerAdapter();
-    // The mock covers only what the converters call, as in the other controller-direction tests
+    // The mock does not implement the full ioBroker.Adapter interface, only what the converters call
     const ioBrokerAdapter = adapter as unknown as ioBroker.Adapter;
     const previousAdapter = SubscribeManager.adapter;
     SubscribeManager.setAdapter(ioBrokerAdapter);

@@ -1033,12 +1033,13 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
     }
 
     /**
-     * What the endpoint offers for the camera view of the admin, as the matterjs-server dashboard decides it:
-     * - live view: a WebRTC Transport Provider fed by an AV Stream Management with the Video or Audio feature;
-     * - snapshot: CaptureSnapshot in the AcceptedCommandList, and the Snapshot feature or, for cameras that leave the
-     *   feature bit unset, a non-empty SnapshotCapabilities list.
+     * What the endpoint offers for the camera view of the admin:
+     * - live view: a WebRTC Transport Provider fed by an AV Stream Management with the Video or Audio feature (the
+     *   matterjs-server dashboard checks only that both clusters are present);
+     * - snapshot: as the dashboard's `supportsSnapshot`, CaptureSnapshot in the AcceptedCommandList, and the Snapshot
+     *   feature or, for cameras that leave the feature bit unset, a non-empty SnapshotCapabilities list.
      *
-     * An Audio Doorbell has neither Video nor Snapshot. `undefined` when the endpoint offers neither.
+     * `undefined` when the endpoint offers neither.
      */
     get cameraSupport(): { liveView: boolean; snapshot: boolean } | undefined {
         const globals = this.appEndpoint.maybeGlobalsOf(CameraAvStreamManagementClient);

@@ -173,7 +173,8 @@ Manages synchronization between UI state and ioBroker objects:
 2. **Backend → UI (Subscriptions)**
    ```typescript
    // Frontend subscribes to instance
-   // `cameraOwner` names the page's camera sessions; they end when the page's subscription goes (GuiSubscriptions)
+   // `cameraOwner` names the page's camera sessions; they end when that page's subscription goes (GuiSubscriptions).
+   // Sessions without an owner end only when the controller stops.
    socket.subscribeOnInstance(`matter.${instance}`, 'gui', { cameraOwner }, this.onBackendUpdates);
 
    // Backend pushes updates via sendToGui()

@@ -289,6 +289,7 @@ class App extends GenericApp<GenericAppProps, AppState> {
     }
 
     async onConnectionReady(): Promise<void> {
+        this.releasePreviousCameraOwner();
         this.configHandler && this.configHandler.destroy();
         this.configHandler = new ConfigHandler(this.instance, this.socket, this.onChanged, this.onCommissioningChanged);
         const matter = await this.configHandler.loadConfig();
@@ -454,6 +455,8 @@ class App extends GenericApp<GenericAppProps, AppState> {
             this.setState({ nodeStates });
         } else if (update.command === 'stopped') {
             // indication, that backend stopped
+            this.cameraStreamActive = false;
+            this.setState({ cameraView: null });
             if (this.refreshTimer) {
                 clearTimeout(this.refreshTimer);
             }
@@ -502,7 +505,10 @@ class App extends GenericApp<GenericAppProps, AppState> {
                 update.camera !== undefined &&
                 (open.nodeId !== update.camera.nodeId || open.endpointId !== update.camera.endpointId);
             if (update.camera && other && this.cameraStreamActive) {
-                this.showToast(I18n.t('Close the current live view first'));
+                // Only the page the user acted on says why nothing opens
+                if (document.hasFocus()) {
+                    this.showToast(I18n.t('Close the current live view first'));
+                }
             } else if (update.camera) {
                 this.setState({ cameraView: update.camera });
             }
@@ -539,6 +545,20 @@ class App extends GenericApp<GenericAppProps, AppState> {
             this.setState({ commissioning: newCommissioning });
         }
     };
+
+    /** A reload gets a new owner id; the old one's sessions end now instead of when its subscription times out. */
+    private releasePreviousCameraOwner(): void {
+        const key = `matter.${this.instance}.cameraOwner`;
+        try {
+            const previous = window.sessionStorage.getItem(key);
+            window.sessionStorage.setItem(key, this.cameraOwner);
+            if (previous && previous !== this.cameraOwner) {
+                new CameraClient(this.socket, this.instance, previous).releaseAll();
+            }
+        } catch (error) {
+            console.warn('[camera] session storage is not available', error);
+        }
+    }
 
     componentDidMount(): void {
         super.componentDidMount();

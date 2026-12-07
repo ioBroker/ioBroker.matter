@@ -143,6 +143,7 @@ export default class CameraDialog extends Component<CameraDialogProps, CameraDia
             video: () => this.videoRef.current,
             onStateChange: (state, errorMessage) => this.onStreamState(state, errorMessage),
             onTalkChange: () => this.onTalkChange(),
+            onConnectionStateChange: state => this.onConnectionState(state),
         });
     }
 
@@ -201,6 +202,13 @@ export default class CameraDialog extends Component<CameraDialogProps, CameraDia
             state.muted = false;
         }
         this.update(state);
+    }
+
+    /** The backend may have ended the session while this page missed its event, e.g. while it reconnected. */
+    private onConnectionState(state: RTCPeerConnectionState): void {
+        if (state === 'failed' || state === 'closed') {
+            this.onStop();
+        }
     }
 
     private onTalkChange(): void {

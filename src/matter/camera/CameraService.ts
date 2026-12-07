@@ -172,7 +172,8 @@ export class CameraService implements CameraNodeAccess {
     readonly #manager: CameraStreamManager;
     /** All pages share one: a `client_session_key` is unique per page, as the GUI puts its owner into it. */
     readonly #startingSessions = new StartingSessionSignalling();
-    #closed = false;
+    /** `closing` refuses commands while the sessions end; `closed` also sends no events. */
+    #state: 'open' | 'closing' | 'closed' = 'open';
     readonly #onSessionVanished = (gone: ManagedSession): void => {
         this.removeTrackedWebRtcSession(gone.webRtcSessionId, gone.nodeId, gone.endpointId).catch(error =>
             logger.warn('Failed to drop a vanished camera session:', error),
@@ -259,27 +260,24 @@ export class CameraService implements CameraNodeAccess {
     }
 
     /**
-     * Ends every camera session, so no stream stays pinned on a camera, and sends no more events to the GUI. Call
-     * before the controller node closes: the requestor's signalling observers go with the node.
+     * Ends every camera session, so no stream stays pinned on a camera, tells the owning pages, and then sends no more
+     * events to the GUI. Call before the controller node closes: the requestor's signalling observers go with the node.
      */
     async close(): Promise<void> {
-        if (this.#closed) {
+        if (this.#state !== 'open') {
             return;
         }
-        this.#closed = true;
+        this.#state = 'closing';
         await this.#manager.stopAll().catch(error => logger.warn('Failed to release camera sessions on stop', error));
+        this.#state = 'closed';
         this.#manager.events.sessionVanished.off(this.#onSessionVanished);
         this.#manager.events.sessionEnded.off(this.#onSessionEnded);
         this.#manager.events.streamEvicted.off(this.#onStreamEvicted);
     }
 
-    /** Ends the sessions of one admin page (`owner`), or of every page when no owner is given. */
-    async releaseSessions(owner?: string): Promise<void> {
-        if (owner === undefined) {
-            await this.#manager.stopAll();
-        } else {
-            await this.#manager.releaseConnection(owner);
-        }
+    /** Ends the sessions of one admin page (`owner`). */
+    async releaseSessions(owner: string): Promise<void> {
+        await this.#manager.releaseConnection(owner);
     }
 
     // --- Feeds from the controller node -------------------------------------------------------------------------
@@ -413,7 +411,7 @@ export class CameraService implements CameraNodeAccess {
      */
     async handleMessage(command: CameraMessageCommand, message: unknown): Promise<CameraMessageResponse> {
         try {
-            if (this.#closed) {
+            if (this.#state !== 'open') {
                 throw ServerError.sdkStackError('The controller is stopping');
             }
             const { owner, args } = this.#parseMessage(command, message);
@@ -604,7 +602,7 @@ export class CameraService implements CameraNodeAccess {
     // --- Events to the GUI ----------------------------------------------------------------------------------------
 
     #send(event: CameraGuiEvent): void {
-        if (this.#closed) {
+        if (this.#state === 'closed') {
             return;
         }
         this.#options.sendToGui(event);

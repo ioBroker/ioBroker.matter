@@ -1153,22 +1153,16 @@ class Controller implements GeneralNode {
     }
 
     /**
-     * Adds the endpoint cameras send the answers and ICE candidates of a WebRTC session to. A failure is logged, the
-     * half-added endpoint is closed, and the controller runs without camera support.
+     * Adds the endpoint cameras send the answers and ICE candidates of a WebRTC session to. A failure is logged, and
+     * the controller runs without camera support.
      */
     async #addCameraRequestor(serverNode: ServerNode): Promise<void> {
-        const requestor = new Endpoint(CameraControllerEndpoint, { id: 'camera-controller' });
         try {
-            this.#cameraRequestor = await serverNode.add(requestor);
+            this.#cameraRequestor = await serverNode.add(
+                new Endpoint(CameraControllerEndpoint, { id: 'camera-controller' }),
+            );
         } catch (error) {
             this.#adapter.log.warn(`Camera live view is not available: ${inspect(error, { depth: 10 })}`);
-            if (serverNode.parts.has(requestor)) {
-                await requestor
-                    .close()
-                    .catch(closeError =>
-                        this.#adapter.log.warn(`Error closing the camera controller endpoint: ${closeError}`),
-                    );
-            }
         }
     }
 
@@ -1219,8 +1213,8 @@ class Controller implements GeneralNode {
         return service.handleMessage(command, message);
     }
 
-    /** Ends the camera live views of one admin page (`owner`), or of all pages when no owner is given. */
-    async releaseCameraSessions(owner?: string): Promise<void> {
+    /** Ends the camera live views of one admin page (`owner`). */
+    async releaseCameraSessions(owner: string): Promise<void> {
         await this.#cameraService?.releaseSessions(owner);
     }
 

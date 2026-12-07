@@ -22,8 +22,8 @@ export type GuiUnsubscribeReason = 'client' | 'disconnect' | 'clientSubscribeErr
 export const CAMERA_OWNER_GRACE_MS = 20_000;
 
 export interface GuiSubscriptionsOptions {
-    /** Ends the camera sessions of `owner`, or of every page without one. Must not throw. */
-    releaseCameraSessions(owner?: string): void;
+    /** Ends the camera sessions of `owner`. Must not throw. */
+    releaseCameraSessions(owner: string): void;
     /** Runs `work` once after `ms`; the returned function cancels it. */
     schedule(work: () => void, ms: number): () => void;
 }
@@ -31,14 +31,13 @@ export interface GuiSubscriptionsOptions {
 /**
  * The admin pages subscribed to the GUI messages of this instance. A page that states a camera owner id owns the
  * camera sessions it starts under that id. They end when the page's last subscription goes: at once when the page
- * unsubscribed or its heartbeat expired, after {@link CAMERA_OWNER_GRACE_MS} when its socket closed. When no page
- * is left, the sessions of every page end the same way.
+ * unsubscribed or its heartbeat expired, after {@link CAMERA_OWNER_GRACE_MS} when its socket closed. Sessions
+ * without an owner end only when the adapter stops.
  */
 export class GuiSubscriptions {
     readonly #options: GuiSubscriptionsOptions;
     readonly #cameraOwners = new Map<string, string | undefined>();
-    /** Keyed by owner; `undefined` is the release of every page's sessions. */
-    readonly #pendingReleases = new Map<string | undefined, () => void>();
+    readonly #pendingReleases = new Map<string, () => void>();
 
     constructor(options: GuiSubscriptionsOptions) {
         this.#options = options;
@@ -55,37 +54,19 @@ export class GuiSubscriptions {
     /** js-controller calls this once per client id; a heartbeat refresh does not reach the adapter. */
     subscribe(clientId: string, cameraOwner: string | undefined): void {
         this.#cameraOwners.set(clientId, cameraOwner);
-        this.#cancelRelease(undefined);
         if (cameraOwner !== undefined) {
-            this.#cancelRelease(cameraOwner);
+            this.#pendingReleases.get(cameraOwner)?.();
+            this.#pendingReleases.delete(cameraOwner);
         }
     }
 
     unsubscribe(clientId: string, reason: GuiUnsubscribeReason): void {
-        if (!this.#cameraOwners.has(clientId)) {
-            return;
-        }
         const owner = this.#cameraOwners.get(clientId);
         this.#cameraOwners.delete(clientId);
-        const delayed = reason === 'disconnect' || reason === 'clientSubscribeError';
-        if (owner !== undefined && ![...this.#cameraOwners.values()].includes(owner)) {
-            this.#release(owner, delayed);
+        if (owner === undefined || [...this.#cameraOwners.values()].includes(owner)) {
+            return;
         }
-        if (this.#cameraOwners.size === 0) {
-            this.#release(undefined, delayed);
-        }
-    }
-
-    /** Cancels the pending releases, for the adapter's unload, which ends every session itself. */
-    close(): void {
-        for (const cancel of this.#pendingReleases.values()) {
-            cancel();
-        }
-        this.#pendingReleases.clear();
-    }
-
-    #release(owner: string | undefined, delayed: boolean): void {
-        if (!delayed) {
+        if (reason === 'client' || reason === 'timeout') {
             this.#options.releaseCameraSessions(owner);
             return;
         }
@@ -96,8 +77,11 @@ export class GuiSubscriptions {
         this.#pendingReleases.set(owner, cancel);
     }
 
-    #cancelRelease(owner: string | undefined): void {
-        this.#pendingReleases.get(owner)?.();
-        this.#pendingReleases.delete(owner);
+    /** Cancels the pending releases, for the adapter's unload, which ends every session itself. */
+    close(): void {
+        for (const cancel of this.#pendingReleases.values()) {
+            cancel();
+        }
+        this.#pendingReleases.clear();
     }
 }

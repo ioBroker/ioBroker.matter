@@ -1,5 +1,6 @@
 // Ported from matter-js/matterjs-server (@matter-server/ws-controller), Apache-2.0,
 // Copyright 2025-2026 Open Home Foundation.
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * Hard bounds, like an explicit `max-fs`, in the units of {@link VideoCodecLimits}. `maxBitRate` is absent

@@ -1,5 +1,6 @@
 // The adapter's glue around the camera streaming code ported from matter-js/matterjs-server
 // (@matter-server/ws-controller), Apache-2.0, Copyright 2025-2026 Open Home Foundation.
+// SPDX-License-Identifier: Apache-2.0
 //
 // Upstream, three classes own these parts: `ControllerCommandHandler` (the WebRTC requestor endpoint, the provider
 // sessions and the invokes), `MatterController` (the camera stream manager and its observers) and
@@ -13,8 +14,8 @@ import { WebRtcTransportRequestorServer } from '@matter/main/behaviors/web-rtc-t
 import { BasicInformation } from '@matter/main/clusters/basic-information';
 import { WebRtcTransportProvider } from '@matter/main/clusters/web-rtc-transport-provider';
 import { CameraControllerDevice } from '@matter/main/devices/camera-controller';
-import { Invoke, ResultStatus, type Specifier } from '@matter/main/protocol';
-import { Status, ValidationError } from '@matter/main/types';
+import { Invoke, InvokeResult, type Specifier } from '@matter/main/protocol';
+import { ValidationError } from '@matter/main/types';
 import {
     parseCapabilitiesArgs,
     parseIceCandidatesArgs,
@@ -28,8 +29,9 @@ import {
     toWireStartStreamResult,
     type CameraSignallingCommandName,
 } from './cameraCommands';
-import { CameraStreamManager } from './CameraStreamManager';
-import type { CameraSessionEnded, CameraStreamEvicted } from './cameraTypes';
+import { CameraStreamManager, type CameraDeviceIo } from './CameraStreamManager';
+import type { CameraGuiEvent, GuiNodeId } from '../../ioBrokerTypes';
+import type { CameraSessionEnded, CameraStreamEvicted, ManagedSession } from './cameraTypes';
 import { MatterCameraDeviceIo, type CameraNodeAccess } from './MatterCameraDeviceIo';
 import { ServerError, ServerErrorCode } from './ServerError';
 import { StartingSessionSignalling, unknownClientSessionKey } from './startingSessionSignalling';
@@ -43,7 +45,10 @@ const logger = Logger.get('CameraService');
 export const CameraControllerEndpoint = CameraControllerDevice.with(WebRtcTransportRequestorServer);
 export type CameraControllerEndpoint = typeof CameraControllerEndpoint;
 
-/** The adapter messages and the matterjs-server command each of them stands for. */
+/**
+ * The adapter messages and the matterjs-server command each of them stands for. `release_owner` is the adapter's
+ * own: a page that goes away ends its sessions with it.
+ */
 export const CAMERA_MESSAGE_COMMANDS = {
     controllerCameraGetCapabilities: 'camera_get_capabilities',
     controllerCameraStartStream: 'camera_start_stream',
@@ -52,6 +57,7 @@ export const CAMERA_MESSAGE_COMMANDS = {
     controllerCameraReleaseStream: 'camera_release_stream',
     controllerCameraProvideAnswer: 'camera_provide_answer',
     controllerCameraProvideIceCandidates: 'camera_provide_ice_candidates',
+    controllerCameraReleaseOwner: 'release_owner',
 } as const;
 
 export type CameraMessageCommand = keyof typeof CAMERA_MESSAGE_COMMANDS;
@@ -63,13 +69,9 @@ export function isCameraMessageCommand(command: string): command is CameraMessag
 /** Longest `owner` a GUI may state: it names one open admin page. */
 const OWNER_MAX_LENGTH = 64;
 
-/** The `webrtc_callback`, `camera_session_ended` and `camera_stream_evicted` events, as sent to the GUI. */
-export interface CameraGuiEvent {
-    command: 'cameraEvent';
-    event: 'webrtc_callback' | 'camera_session_ended' | 'camera_stream_evicted';
-    /** The page that owns the session; absent for events every page may act on. */
-    owner?: string;
-    data: Record<string, unknown>;
+/** An `owner` id as a GUI page states it. */
+export function isCameraOwner(value: unknown): value is string {
+    return typeof value === 'string' && value.length > 0 && value.length <= OWNER_MAX_LENGTH;
 }
 
 /** The answer to a camera message: `result` as in the matterjs-server API, or its error with code and details. */
@@ -85,7 +87,10 @@ export interface CameraServiceOptions {
     /** Pushes this controller's time to the node; cameras refuse STUN/TURN servers while their clock is unset. */
     syncTime(nodeId: NodeId): Promise<void>;
     formatNode(nodeId: NodeId): string;
+    /** Must not throw. */
     sendToGui(event: CameraGuiEvent): void;
+    /** The camera access of the stream manager; tests replace it, the controller leaves it to the service. */
+    deviceIo?: CameraDeviceIo;
 }
 
 /** A field value matter.js refuses while encoding is a bad argument of the caller, not a controller failure. */
@@ -102,22 +107,31 @@ function invokeRequestOf(definition: Invoke.Definition): Invoke {
 
 /** The GUI sends node ids as decimal strings; the ported parsers take numbers or bigints. */
 function withNumericNodeId(args: unknown): unknown {
-    if (typeof args !== 'object' || args === null || Array.isArray(args)) {
+    if (typeof args !== 'object' || args === null || Array.isArray(args) || !('node_id' in args)) {
         return args;
     }
-    const nodeId = (args as Record<string, unknown>).node_id;
+    const nodeId = args.node_id;
     if (typeof nodeId === 'string' && /^\d{1,20}$/.test(nodeId)) {
         return { ...args, node_id: BigInt(nodeId) };
     }
     return args;
 }
 
-/** ioBroker messages are JSON: node ids and other bigints go as numbers when exact, else as decimal strings. */
+/** ioBroker messages are JSON: a bigint goes as a number while it is exact, else as a decimal string. */
+function toGuiNumber(value: bigint): number | string {
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)
+        ? Number(value)
+        : value.toString();
+}
+
+export function toGuiNodeId(nodeId: number | bigint): GuiNodeId {
+    return typeof nodeId === 'bigint' ? toGuiNumber(nodeId) : nodeId;
+}
+
+/** Converts every bigint in a command result, see {@link toGuiNumber}. */
 export function toGuiValue(value: unknown): unknown {
     if (typeof value === 'bigint') {
-        return value <= BigInt(Number.MAX_SAFE_INTEGER) && value >= BigInt(Number.MIN_SAFE_INTEGER)
-            ? Number(value)
-            : value.toString();
+        return toGuiNumber(value);
     }
     if (Array.isArray(value)) {
         return value.map(toGuiValue);
@@ -135,7 +149,7 @@ export function toGuiValue(value: unknown): unknown {
 /** The text of a camera error; error 102 to 106 carry their details as JSON with a `message`. */
 function errorText(error: ServerError): string {
     try {
-        const details = JSON.parse(error.message) as unknown;
+        const details: unknown = JSON.parse(error.message);
         if (typeof details === 'object' && details !== null && 'message' in details) {
             return String(details.message);
         }
@@ -159,6 +173,13 @@ export class CameraService implements CameraNodeAccess {
     /** All pages share one: a `client_session_key` is unique per page, as the GUI puts its owner into it. */
     readonly #startingSessions = new StartingSessionSignalling();
     #closed = false;
+    readonly #onSessionVanished = (gone: ManagedSession): void => {
+        this.removeTrackedWebRtcSession(gone.webRtcSessionId, gone.nodeId, gone.endpointId).catch(error =>
+            logger.warn('Failed to drop a vanished camera session:', error),
+        );
+    };
+    readonly #onSessionEnded = (ended: CameraSessionEnded): void => this.#sessionEnded(ended);
+    readonly #onStreamEvicted = (evicted: CameraStreamEvicted): void => this.#streamEvicted(evicted);
 
     constructor(options: CameraServiceOptions) {
         this.#options = options;
@@ -221,14 +242,10 @@ export class CameraService implements CameraNodeAccess {
             },
         });
 
-        this.#manager = new CameraStreamManager(new MatterCameraDeviceIo(this));
-        this.#manager.events.sessionVanished.on(gone => {
-            this.removeTrackedWebRtcSession(gone.webRtcSessionId, gone.nodeId, gone.endpointId).catch(error =>
-                logger.warn('Failed to drop a vanished camera session:', error),
-            );
-        });
-        this.#manager.events.sessionEnded.on(ended => this.#sessionEnded(ended));
-        this.#manager.events.streamEvicted.on(evicted => this.#streamEvicted(evicted));
+        this.#manager = new CameraStreamManager(options.deviceIo ?? new MatterCameraDeviceIo(this));
+        this.#manager.events.sessionVanished.on(this.#onSessionVanished);
+        this.#manager.events.sessionEnded.on(this.#onSessionEnded);
+        this.#manager.events.streamEvicted.on(this.#onStreamEvicted);
     }
 
     /** Wires the requestor's signalling events; until then, answers from cameras are not forwarded. */
@@ -241,18 +258,28 @@ export class CameraService implements CameraNodeAccess {
         logger.info('WebRTC callback bridge wired');
     }
 
-    /** Ends every camera session, so no stream stays pinned on a camera. Call before the controller node closes. */
+    /**
+     * Ends every camera session, so no stream stays pinned on a camera, and sends no more events to the GUI. Call
+     * before the controller node closes: the requestor's signalling observers go with the node.
+     */
     async close(): Promise<void> {
         if (this.#closed) {
             return;
         }
         this.#closed = true;
         await this.#manager.stopAll().catch(error => logger.warn('Failed to release camera sessions on stop', error));
+        this.#manager.events.sessionVanished.off(this.#onSessionVanished);
+        this.#manager.events.sessionEnded.off(this.#onSessionEnded);
+        this.#manager.events.streamEvicted.off(this.#onStreamEvicted);
     }
 
-    /** Ends the sessions of every page, for when no admin page is connected anymore. */
-    async releaseAllSessions(): Promise<void> {
-        await this.#manager.stopAll();
+    /** Ends the sessions of one admin page (`owner`), or of every page when no owner is given. */
+    async releaseSessions(owner?: string): Promise<void> {
+        if (owner === undefined) {
+            await this.#manager.stopAll();
+        } else {
+            await this.#manager.releaseConnection(owner);
+        }
     }
 
     // --- Feeds from the controller node -------------------------------------------------------------------------
@@ -338,21 +365,7 @@ export class CameraService implements CameraNodeAccess {
         node: ClientNode,
         request: Invoke.ConcreteCommandRequest<Specifier.ClusterLike>,
     ): Promise<unknown> {
-        const invoke = invokeRequestOf({ commands: [request] });
-        for await (const data of node.interaction.invoke(invoke)) {
-            for (const entry of data) {
-                // One command was sent, so one answer comes back
-                switch (entry.kind) {
-                    case 'cmd-status':
-                        if (entry.status !== Status.Success) {
-                            throw ResultStatus.errorOf(entry);
-                        }
-                        return;
-                    case 'cmd-response':
-                        return entry.data;
-                }
-            }
-        }
+        return InvokeResult.responseOfSingleCommand(node.interaction.invoke(invokeRequestOf({ commands: [request] })));
     }
 
     invokeWebRtcProviderCommand(args: {
@@ -432,13 +445,13 @@ export class CameraService implements CameraNodeAccess {
         if (typeof message !== 'object' || message === null) {
             throw ServerError.invalidArguments(`${command} requires an object with owner and args`);
         }
-        const { owner, args } = message as { owner?: unknown; args?: unknown };
-        if (typeof owner !== 'string' || owner.length === 0 || owner.length > OWNER_MAX_LENGTH) {
+        const owner = 'owner' in message ? message.owner : undefined;
+        if (!isCameraOwner(owner)) {
             throw ServerError.invalidArguments(
                 `${command} requires owner to be a string of 1 to ${OWNER_MAX_LENGTH} characters`,
             );
         }
-        return { owner, args: withNumericNodeId(args) };
+        return { owner, args: withNumericNodeId('args' in message ? message.args : undefined) };
     }
 
     async #dispatch(
@@ -483,6 +496,9 @@ export class CameraService implements CameraNodeAccess {
                 return { result: await this.#signallingCommand(args, 'camera_provide_answer') };
             case 'camera_provide_ice_candidates':
                 return { result: await this.#provideIceCandidates(args, owner) };
+            case 'release_owner':
+                await this.#manager.releaseConnection(owner);
+                return { result: null };
         }
     }
 
@@ -587,19 +603,11 @@ export class CameraService implements CameraNodeAccess {
 
     // --- Events to the GUI ----------------------------------------------------------------------------------------
 
-    #send(event: Omit<CameraGuiEvent, 'command'>): void {
+    #send(event: CameraGuiEvent): void {
         if (this.#closed) {
             return;
         }
-        try {
-            this.#options.sendToGui({
-                command: 'cameraEvent',
-                ...event,
-                data: toGuiValue(event.data) as Record<string, unknown>,
-            });
-        } catch (error) {
-            logger.warn(`Failed to send ${event.event} to the GUI:`, error);
-        }
+        this.#options.sendToGui(event);
     }
 
     /** Runs inside the requestor's event emit: nothing here may throw. */
@@ -609,13 +617,16 @@ export class CameraService implements CameraNodeAccess {
             const endpointId = EndpointNumber(data.endpoint_id);
             // Resolved now: the id of a peer `End` is dropped right after this emit.
             const owner = this.#manager.signallingOwner(nodeId, endpointId, data.webrtc_session_id);
-            const routed =
-                owner?.clientSessionKey === undefined ? data : { ...data, client_session_key: owner.clientSessionKey };
+            const routed = {
+                ...data,
+                node_id: toGuiNodeId(data.node_id),
+                ...(owner?.clientSessionKey === undefined ? {} : { client_session_key: owner.clientSessionKey }),
+            };
             const send = (): void =>
                 this.#send({
                     event: 'webrtc_callback',
                     ...(owner === undefined ? {} : { owner: owner.connectionId }),
-                    data: routed as unknown as Record<string, unknown>,
+                    data: routed,
                 });
             if (!this.#startingSessions.hold(nodeId, endpointId, data.webrtc_session_id, send)) {
                 send();
@@ -638,20 +649,20 @@ export class CameraService implements CameraNodeAccess {
         if (ended.cause === 'released') {
             return;
         }
-        const send = (): void =>
-            this.#send({
-                event: 'camera_session_ended',
-                ...(ended.ownerId === undefined ? {} : { owner: ended.ownerId }),
-                data: {
-                    node_id: ended.nodeId,
-                    endpoint_id: ended.endpointId,
-                    webrtc_session_id: ended.webRtcSessionId,
-                    cause: ended.cause,
-                    ...(ended.reason === undefined ? {} : { reason: ended.reason }),
-                    ...(ended.clientSessionKey === undefined ? {} : { client_session_key: ended.clientSessionKey }),
-                    ...(ended.requestedBy === undefined ? {} : { requested_by: ended.requestedBy }),
-                },
-            });
+        const event: CameraGuiEvent = {
+            event: 'camera_session_ended',
+            ...(ended.ownerId === undefined ? {} : { owner: ended.ownerId }),
+            data: {
+                node_id: toGuiNodeId(ended.nodeId),
+                endpoint_id: ended.endpointId,
+                webrtc_session_id: ended.webRtcSessionId,
+                cause: ended.cause,
+                ...(ended.reason === undefined ? {} : { reason: ended.reason }),
+                ...(ended.clientSessionKey === undefined ? {} : { client_session_key: ended.clientSessionKey }),
+                ...(ended.requestedBy === undefined ? {} : { requested_by: ended.requestedBy }),
+            },
+        };
+        const send = (): void => this.#send(event);
         if (!this.#startingSessions.hold(ended.nodeId, ended.endpointId, ended.webRtcSessionId, send)) {
             send();
         }
@@ -661,7 +672,7 @@ export class CameraService implements CameraNodeAccess {
         this.#send({
             event: 'camera_stream_evicted',
             data: {
-                node_id: evicted.nodeId,
+                node_id: toGuiNodeId(evicted.nodeId),
                 endpoint_id: evicted.endpointId,
                 kind: evicted.kind,
                 stream_id: evicted.streamId,

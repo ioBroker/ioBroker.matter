@@ -1,3 +1,5 @@
+import type { CameraSessionEndedData, CameraStreamEvictedData, WebRtcCallbackData } from './matter/camera/wireTypes';
+
 export interface MatterAdapterConfig extends ioBroker.AdapterConfig {
     interface: string;
     debug: boolean;
@@ -270,3 +272,26 @@ export interface ThreadDiagnosticsBatch {
     /** Remaining lifetime in ms from when the batch was sent; absent when it never expires. */
     expiresInMs?: number;
 }
+
+/** A node id in a message to the GUI: a number while it is exact, else a decimal string. */
+export type GuiNodeId = number | string;
+
+/** `T` with its `node_id` as the GUI receives it, for each member of a union. */
+export type WithGuiNodeId<T> = T extends unknown ? Omit<T, 'node_id'> & { node_id: GuiNodeId } : never;
+
+/**
+ * A camera event of the matterjs-server API, sent to the GUI as the `cameraEvent` of a `cameraEvent` message.
+ * Keep in sync with `CameraGuiEvent` in src-admin/src/types.d.ts.
+ */
+export type CameraGuiEvent = {
+    /** The page that owns the session; absent for events every page may act on. */
+    owner?: string;
+} & (
+    | { event: 'webrtc_callback'; data: WithGuiNodeId<WebRtcCallbackData> }
+    | {
+          event: 'camera_session_ended';
+          /** `requested_by`: the page whose `camera_stop_stream` ended the session. */
+          data: WithGuiNodeId<CameraSessionEndedData> & { requested_by?: string };
+      }
+    | { event: 'camera_stream_evicted'; data: WithGuiNodeId<CameraStreamEvictedData> }
+);

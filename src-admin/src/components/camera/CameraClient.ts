@@ -1,5 +1,6 @@
 import type { AdminConnection } from '@iobroker/gui-components';
 
+import type { CameraGuiEvent } from '../../types';
 import {
     CAMERA_COMMAND_MESSAGES,
     type CameraCommandName,
@@ -9,20 +10,15 @@ import {
     type WebRtcCallbackData,
 } from './cameraTypes';
 
-/** A camera event as the backend sends it with `sendToGui`. */
-export interface CameraGuiEvent {
-    command: 'cameraEvent';
-    event: 'webrtc_callback' | 'camera_session_ended' | 'camera_stream_evicted';
-    /** The page that owns the session; absent for events every page may act on. */
-    owner?: string;
-    data: Record<string, unknown>;
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** A camera command the backend refused, with the error code and details of the matterjs-server API. */
 export class CameraCommandError extends Error {
     readonly errorCode: number;
     /** The parsed `details` of errors 102 to 106, `null` for other errors. */
-    readonly details: Record<string, any> | null;
+    readonly details: Readonly<Record<string, unknown>> | null;
 
     constructor(message: string, errorCode: number, details?: string) {
         super(message);
@@ -36,7 +32,7 @@ export class CameraCommandError extends Error {
                 parsed = null;
             }
         }
-        this.details = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, any>) : null;
+        this.details = isRecord(parsed) ? parsed : null;
     }
 }
 
@@ -57,16 +53,21 @@ function randomId(): string {
     return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** The `owner` id of one admin page; the page states it in its instance subscription and in every camera command. */
+export function newCameraOwner(): string {
+    return `gui-${randomId()}`;
+}
+
 /**
  * The camera commands and events of the adapter's controller, for one admin page.
  *
  * Takes the place of the matterjs-server `MatterClient` in the ported dashboard code: commands go as
  * `controllerCamera*` messages, and the events arrive through the page's instance subscription. Every page has its
  * own `owner` id, which the backend records for the sessions the page starts, so a page ignores the events of
- * sessions that other pages own.
+ * sessions that other pages own. The backend ends a page's sessions when the subscription with its owner id ends.
  */
 export class CameraClient {
-    readonly owner = `gui-${randomId()}`;
+    readonly owner: string;
     readonly #socket: AdminConnection;
     readonly #instance: number;
     readonly #webRtcCallbacks = new Set<Listener<WebRtcCallbackData>>();
@@ -74,9 +75,10 @@ export class CameraClient {
     readonly #streamEvicted = new Set<Listener<CameraStreamEvictedData>>();
     #keyCount = 0;
 
-    constructor(socket: AdminConnection, instance: number) {
+    constructor(socket: AdminConnection, instance: number, owner: string) {
         this.#socket = socket;
         this.#instance = instance;
+        this.owner = owner;
     }
 
     /** A `client_session_key` no other page uses: the backend shares one key space across pages. */
@@ -84,6 +86,10 @@ export class CameraClient {
         return `${this.owner}-${++this.#keyCount}`;
     }
 
+    /**
+     * @throws {CameraCommandError} when the backend refused the command
+     * @throws {Error} when no answer came, so the command may still have taken effect
+     */
     async sendCommand<C extends CameraCommandName>(
         command: C,
         args: CameraCommands[C]['args'],
@@ -94,12 +100,18 @@ export class CameraClient {
             { owner: this.owner, args },
         );
         if (!response) {
-            throw new CameraCommandError(`No answer to ${command}`, 0);
+            throw new Error(`No answer to ${command}`);
         }
         if (response.error) {
             throw new CameraCommandError(response.error, response.errorCode ?? 0, response.details);
         }
+        // The backend answers each command with the result type of the matterjs-server API; it is not checked here.
         return response.result as CameraCommands[C]['result'];
+    }
+
+    /** Ends every session of this page without waiting for the answer, for a page that is going away. */
+    releaseAll(): void {
+        this.sendCommand('release_owner', {}).catch(error => console.warn('[camera] release_owner failed', error));
     }
 
     addWebRtcCallbackListener(listener: Listener<WebRtcCallbackData>): () => void {
@@ -124,17 +136,17 @@ export class CameraClient {
         }
         switch (event.event) {
             case 'webrtc_callback':
-                CameraClient.#emit(this.#webRtcCallbacks, event.data as unknown as WebRtcCallbackData);
+                CameraClient.#emit(this.#webRtcCallbacks, event.data);
                 break;
             case 'camera_session_ended':
                 // The page that ended the session has its own answer
                 if (event.data.requested_by === this.owner) {
                     return;
                 }
-                CameraClient.#emit(this.#sessionEnded, event.data as unknown as CameraSessionEndedData);
+                CameraClient.#emit(this.#sessionEnded, event.data);
                 break;
             case 'camera_stream_evicted':
-                CameraClient.#emit(this.#streamEvicted, event.data as unknown as CameraStreamEvictedData);
+                CameraClient.#emit(this.#streamEvicted, event.data);
                 break;
         }
     }

@@ -163,6 +163,7 @@ Manages synchronization between UI state and ioBroker objects:
      switch (obj.command) {
        case 'nodeStates': // ...
        case 'getLicense': // ...
+       case 'controllerCamera*': // Camera messages go to controller.handleCameraMessage(), outside the controller action queue
        case 'controller*': // Delegated to handleControllerCommand()
        case 'device*':     // Delegated to handleDeviceCommand()
      }
@@ -172,7 +173,8 @@ Manages synchronization between UI state and ioBroker objects:
 2. **Backend → UI (Subscriptions)**
    ```typescript
    // Frontend subscribes to instance
-   socket.subscribeOnInstance(`matter.${instance}`, 'gui', null, this.onBackendUpdates);
+   // `cameraOwner` names the page's camera sessions; they end when this subscription ends
+   socket.subscribeOnInstance(`matter.${instance}`, 'gui', { cameraOwner }, this.onBackendUpdates);
 
    // Backend pushes updates via sendToGui()
    await this.sendToGui({
@@ -192,6 +194,8 @@ Defined in `src-admin/src/types.d.ts`:
 - `updateController`: Refresh controller view
 - `identifyPopup`: Device identification notification
 - `discoveredDevice`: New device found during commissioning
+- `cameraView`: Open the camera dialog (Device Manager action); a page with a running live view keeps its dialog
+- `cameraEvent`: Camera signalling and session events (`CameraGuiEvent`), with the `owner` page they belong to
 
 ### Object-Based Configuration
 

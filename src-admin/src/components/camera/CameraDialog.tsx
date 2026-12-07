@@ -1,5 +1,6 @@
 // The camera view of the admin, ported from matter-js/matterjs-server (dashboard `pages/camera-overlay.ts`),
 // Apache-2.0, Copyright 2025-2026 Open Home Foundation.
+// SPDX-License-Identifier: Apache-2.0
 
 import React, { Component } from 'react';
 
@@ -54,6 +55,8 @@ interface CameraDialogProps {
     client: CameraClient;
     camera: CameraViewRequest;
     onClose: () => void;
+    /** Called when a live view starts or ends: while one runs, the dialog must not be replaced. */
+    onLiveChange: (live: boolean) => void;
 }
 
 interface CameraDialogState {
@@ -155,7 +158,7 @@ export default class CameraDialog extends Component<CameraDialogProps, CameraDia
 
     private update(state: Partial<CameraDialogState>): void {
         if (!this.unmounted) {
-            this.setState(state as CameraDialogState);
+            this.setState(previous => ({ ...previous, ...state }));
         }
     }
 
@@ -175,6 +178,9 @@ export default class CameraDialog extends Component<CameraDialogProps, CameraDia
     }
 
     private onStreamState(streamState: StreamState, errorMessage: string | null): void {
+        if (!this.unmounted) {
+            this.props.onLiveChange(streamState === 'connecting' || streamState === 'streaming');
+        }
         const streaming = streamState === 'streaming';
         const state: Partial<CameraDialogState> = {
             streamState,

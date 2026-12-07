@@ -22,6 +22,7 @@ import type { NodeStateResponse } from './matter/BaseServerNode';
 import BridgedDevice, { type BridgeCreateOptions } from './matter/BridgedDevicesNode';
 import MatterController from './matter/ControllerNode';
 import { isCameraMessageCommand } from './matter/camera/CameraService';
+import { cameraOwnerOfSubscription, GuiSubscriptions } from './lib/GuiSubscriptions';
 import MatterDevice, { type DeviceCreateOptions } from './matter/DeviceNode';
 import type { PairedNodeConfig } from './matter/GeneralMatterNode';
 import type { MessageResponse } from './matter/GeneralNode';
@@ -52,7 +53,8 @@ export class MatterAdapter extends Adapter {
     readonly #bridges = new Map<string, { bridge?: BridgedDevice; error?: string }>();
     #controller?: MatterController;
     #sendControllerUpdateTimeout?: ioBroker.Timeout;
-    #_guiSubscribes: { clientId: string; ts: number }[] | null = null;
+    /** `null` until the initial sync is done: pages subscribing before that are refused. */
+    #_guiSubscribes: GuiSubscriptions | null = null;
     readonly #matterEnvironment: Environment;
     #stateTimeout?: ioBroker.Timeout;
     #license: { [key: string]: boolean | undefined } = {};
@@ -114,7 +116,8 @@ export class MatterAdapter extends Adapter {
         super({
             ...options,
             name: 'matter',
-            uiClientSubscribe: data => this.onClientSubscribe(data.clientId),
+            uiClientSubscribe: data =>
+                this.onClientSubscribe(data.clientId, cameraOwnerOfSubscription(data.message.message)),
             uiClientUnsubscribe: data => {
                 const { clientId, reason } = data;
                 if (reason === 'client') {
@@ -424,21 +427,16 @@ export class MatterAdapter extends Adapter {
         }
     }
 
-    onClientSubscribe(clientId: string): { error?: string; accepted: boolean; heartbeat?: number } {
+    onClientSubscribe(
+        clientId: string,
+        cameraOwner?: string,
+    ): { error?: string; accepted: boolean; heartbeat?: number } {
         this.log.debug(`Subscribe from ${clientId}`);
         if (!this.#_guiSubscribes) {
             return { error: `Adapter is still initializing`, accepted: false };
         }
-        // start camera with obj.message.data
-        if (!this.#_guiSubscribes.find(s => s.clientId === clientId)) {
-            this.log.debug(`Start GUI`);
-            // send state of devices
-        }
 
-        // inform GUI that subscription is started
-        const sub = this.#_guiSubscribes.find(s => s.clientId === clientId);
-        if (!sub) {
-            this.#_guiSubscribes.push({ clientId, ts: Date.now() });
+        if (this.#_guiSubscribes.subscribe(clientId, cameraOwner)) {
             if (this.#stateTimeout) {
                 this.clearTimeout(this.#stateTimeout);
             }
@@ -448,8 +446,6 @@ export class MatterAdapter extends Adapter {
                 await this.sendToGui({ command: 'bridgeStates', states });
                 this.refreshControllerDevices();
             }, 100);
-        } else {
-            sub.ts = Date.now();
         }
 
         return { accepted: true, heartbeat: 120000 };
@@ -460,26 +456,22 @@ export class MatterAdapter extends Adapter {
         if (!this.#_guiSubscribes) {
             return;
         }
-        let deleted;
-        do {
-            deleted = false;
-            const pos = this.#_guiSubscribes.findIndex(s => s.clientId === clientId);
-            if (pos !== -1) {
-                deleted = true;
-                this.#_guiSubscribes.splice(pos, 1);
-            }
-        } while (deleted);
-        // A live view needs its page: with no admin page left, nobody watches the camera sessions
-        if (!this.#_guiSubscribes.length) {
+        const cameraOwner = this.#_guiSubscribes.unsubscribe(clientId);
+        // A live view needs its page. The last page leaving also ends sessions of pages that stated no owner.
+        if (!this.#_guiSubscribes.size) {
             this.#controller
                 ?.releaseCameraSessions()
                 .catch(error => this.log.debug(`Error ending the camera sessions: ${error}`));
+        } else if (cameraOwner !== undefined) {
+            this.#controller
+                ?.releaseCameraSessions(cameraOwner)
+                .catch(error => this.log.debug(`Error ending the camera sessions of ${cameraOwner}: ${error}`));
         }
     }
 
     /** True while an admin client is listening and the adapter is not unloading, so callers can skip building a payload nobody reads. */
     get shouldSendToGui(): boolean {
-        return !this.#blockGuiUpdates && !!this.#_guiSubscribes?.length;
+        return !this.#blockGuiUpdates && !!this.#_guiSubscribes?.size;
     }
 
     sendToGui = async (data: any): Promise<void> => {
@@ -490,7 +482,7 @@ export class MatterAdapter extends Adapter {
             this.log.debug(`Send to GUI: ${JSON.stringify(data)}`);
         }
 
-        for (const { clientId } of [...this.#_guiSubscribes!]) {
+        for (const clientId of this.#_guiSubscribes?.clientIds ?? []) {
             try {
                 await this.sendToUI({ clientId, data });
             } catch (error) {
@@ -664,7 +656,7 @@ export class MatterAdapter extends Adapter {
         this.#processObjectChangeQueue();
 
         // this allows to GUI to read the devices. So make it after all devices are loaded
-        this.#_guiSubscribes ||= [];
+        this.#_guiSubscribes ||= new GuiSubscriptions();
     }
 
     async requestNodeStates(options?: NodeStatesOptions): Promise<{ [uuid: string]: NodeStateResponse }> {

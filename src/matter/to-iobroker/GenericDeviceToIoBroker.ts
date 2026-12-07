@@ -23,6 +23,8 @@ import {
     PowerSourceClient,
 } from '@matter/main/behaviors';
 import { type DecodedEventData, Read } from '@matter/main/protocol';
+import { CameraAvStreamManagementClient } from '@matter/main/behaviors/camera-av-stream-management';
+import { WebRtcTransportProviderClient } from '@matter/main/behaviors/web-rtc-transport-provider';
 import type { GenericDevice } from '../../lib';
 import { PropertyType } from '../../lib/devices/DeviceStateObject';
 import type { DeviceOptions } from '../../lib/devices/GenericDevice';
@@ -1031,14 +1033,18 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
 
     /**
      * What the endpoint offers for the camera view of the admin: live view needs a WebRTC Transport Provider fed by
-     * AV Stream Management, a snapshot needs AV Stream Management alone. `undefined` for an endpoint without it.
+     * an AV Stream Management with the Video or Audio feature, a snapshot needs its Snapshot feature (an Audio
+     * Doorbell has neither Video nor Snapshot). `undefined` when the endpoint offers neither.
      */
     get cameraSupport(): { liveView: boolean; snapshot: boolean } | undefined {
-        const { supported } = this.appEndpoint.behaviors;
-        if (!supported.cameraAvStreamManagement) {
+        const features = this.appEndpoint.maybeGlobalsOf(CameraAvStreamManagementClient)?.featureMap;
+        if (features === undefined) {
             return undefined;
         }
-        return { liveView: !!supported.webRtcTransportProvider, snapshot: true };
+        const liveView =
+            (features.video || features.audio) && this.appEndpoint.behaviors.has(WebRtcTransportProviderClient);
+        const snapshot = features.snapshot;
+        return liveView || snapshot ? { liveView, snapshot } : undefined;
     }
 
     async identify(identifyTime = 10): Promise<void> {

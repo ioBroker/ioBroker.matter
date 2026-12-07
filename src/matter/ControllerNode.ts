@@ -4,11 +4,9 @@ import {
     CommissioningClient,
     ControllerBehavior,
     ClientNodePhysicalProperties,
-    type Duration,
     Diagnostic,
     Endpoint,
     EndpointLifecycle,
-    Millis,
     NetworkClient,
     NodeConnectionState,
     NodeId,
@@ -111,7 +109,8 @@ import { Readable } from 'node:stream';
 import { join } from 'node:path';
 import { OtaProviderEndpoint } from '@matter/main/endpoints';
 import { CameraControllerEndpoint, CameraService, type CameraMessageCommand } from './camera/CameraService';
-import { DEVICE_CLEANUP_BUDGET_MS } from './camera/deviceCleanupBudget';
+
+const SHUTDOWN_STEP_BUDGET = Seconds(2);
 
 export interface ControllerCreateOptions {
     adapter: MatterAdapter;
@@ -1153,14 +1152,23 @@ class Controller implements GeneralNode {
         return PeerAddress({ nodeId, fabricIndex: this.#fabricIndex });
     }
 
-    /** Cameras send the answers and ICE candidates of a WebRTC session to the requestor that offered it. */
+    /**
+     * Adds the endpoint cameras send the answers and ICE candidates of a WebRTC session to. A failure is logged, the
+     * half-added endpoint is closed, and the controller runs without camera support.
+     */
     async #addCameraRequestor(serverNode: ServerNode): Promise<void> {
+        const requestor = new Endpoint(CameraControllerEndpoint, { id: 'camera-controller' });
         try {
-            this.#cameraRequestor = await serverNode.add(
-                new Endpoint(CameraControllerEndpoint, { id: 'camera-controller' }),
-            );
+            this.#cameraRequestor = await serverNode.add(requestor);
         } catch (error) {
             this.#adapter.log.warn(`Camera live view is not available: ${inspect(error, { depth: 10 })}`);
+            if (serverNode.parts.has(requestor)) {
+                await requestor
+                    .close()
+                    .catch(closeError =>
+                        this.#adapter.log.warn(`Error closing the camera controller endpoint: ${closeError}`),
+                    );
+            }
         }
     }
 
@@ -2260,8 +2268,8 @@ class Controller implements GeneralNode {
         // An in-flight setUtcTime or topology read on a node that silently went offline is not cancelable and
         // can outlast the adapter's stopTimeout, so shutdown never waits for them longer than this. Adapter
         // timers are unavailable during unload, hence the matter.js one.
-        const stopWithin = async (name: string, work: Promise<void>, budget: Duration = Seconds(2)): Promise<void> => {
-            const timeout = Time.sleep(`${name}-shutdown`, budget);
+        const stopWithin = async (name: string, work: Promise<void>): Promise<void> => {
+            const timeout = Time.sleep(`${name}-shutdown`, SHUTDOWN_STEP_BUDGET);
             try {
                 await Promise.race([work, timeout]);
             } finally {
@@ -2346,16 +2354,14 @@ class Controller implements GeneralNode {
                     }
                 },
             },
-            // Before the nodes go: an open session would pin its streams on the camera. Its budget is one camera
-            // cleanup call, as sessions end concurrently: a silent camera delays shutdown by that much, but a reachable
-            // one gets the time to free its encoders.
+            // Before the nodes go; a camera whose EndSession misses the budget keeps the session until its own timeout
             {
                 what: 'camera sessions',
                 run: async () => {
                     const service = this.#cameraService;
                     this.#cameraService = undefined;
                     if (service) {
-                        await stopWithin('camera-sessions', service.close(), Millis(DEVICE_CLEANUP_BUDGET_MS));
+                        await stopWithin('camera-sessions', service.close());
                     }
                 },
             },

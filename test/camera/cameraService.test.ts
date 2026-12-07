@@ -392,6 +392,30 @@ describe('CameraService', () => {
             expect(endSessionsOf(invoked)).to.have.members([sessionIdOf(first), sessionIdOf(second)]);
         });
 
+        it('tells the page whose sessions the adapter released', async () => {
+            const { io } = fakeCamera(STATE);
+            const service = serviceWith(io);
+            const first = await startStream(service, 'gui-a', 'gui-a-1');
+            await startStream(service, 'gui-b', 'gui-b-1');
+            await heldEventsSent();
+
+            await service.releaseSessions('gui-a');
+
+            expect(events).to.deep.equal([
+                {
+                    event: 'camera_session_ended',
+                    owner: 'gui-a',
+                    data: {
+                        node_id: 5,
+                        endpoint_id: 1,
+                        webrtc_session_id: sessionIdOf(first),
+                        cause: 'released',
+                        client_session_key: 'gui-a-1',
+                    },
+                },
+            ]);
+        });
+
         it('ends the sessions of the page that sends release_owner', async () => {
             const { io, invoked } = fakeCamera(STATE);
             const service = serviceWith(io);

@@ -38,14 +38,15 @@ export class CameraCommandError extends Error {
 
 type Listener<T> = (data: T) => void;
 
-/** The backend's answer to a `controllerCamera*` message. */
-interface CameraMessageResponse {
-    result?: unknown;
-    error?: string;
-    errorCode?: number;
-    /** JSON with the details of errors 102 to 106 */
-    details?: string;
-}
+/** The backend's answer to a `controllerCamera*` message; `R` is the result type of the matterjs-server API. */
+type CameraMessageResponse<R> =
+    | { result: R }
+    | {
+          error: string;
+          errorCode?: number;
+          /** JSON with the details of errors 102 to 106 */
+          details?: string;
+      };
 
 function randomId(): string {
     const bytes = new Uint8Array(8);
@@ -94,7 +95,8 @@ export class CameraClient {
         command: C,
         args: CameraCommands[C]['args'],
     ): Promise<CameraCommands[C]['result']> {
-        const response: CameraMessageResponse | null | undefined = await this.#socket.sendTo(
+        // The backend answers each command with the result type of the matterjs-server API; it is not checked here.
+        const response = await this.#socket.sendTo<CameraMessageResponse<CameraCommands[C]['result']> | null>(
             `matter.${this.#instance}`,
             CAMERA_COMMAND_MESSAGES[command],
             { owner: this.owner, args },
@@ -102,11 +104,10 @@ export class CameraClient {
         if (!response) {
             throw new Error(`No answer to ${command}`);
         }
-        if (response.error) {
+        if ('error' in response) {
             throw new CameraCommandError(response.error, response.errorCode ?? 0, response.details);
         }
-        // The backend answers each command with the result type of the matterjs-server API; it is not checked here.
-        return response.result as CameraCommands[C]['result'];
+        return response.result;
     }
 
     /** Ends every session of this page without waiting for the answer, for a page that is going away. */

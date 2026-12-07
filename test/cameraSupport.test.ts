@@ -27,6 +27,18 @@ const BASE_ID = 'controller.node.camera';
 
 type AvsmFeature = 'audio' | 'video' | 'snapshot';
 
+interface CameraSeed {
+    /** `undefined`: no Camera AV Stream Management on the endpoint. */
+    features: AvsmFeature[] | undefined;
+    webRtcProvider: boolean;
+    /** CaptureSnapshot in the AcceptedCommandList; defaults to whether the Snapshot feature is set. */
+    acceptsCaptureSnapshot?: boolean;
+    snapshotCapabilities?: number;
+}
+
+const CAPTURE_SNAPSHOT = CameraAvStreamManagement.commands.captureSnapshot.id;
+const SNAPSHOT_CAPABILITIES = CameraAvStreamManagement.attributes.snapshotCapabilities.id;
+
 function descriptor(
     deviceType: number,
     serverList: number[],
@@ -46,23 +58,34 @@ function descriptor(
     };
 }
 
-function cluster(featureMap: Record<string, boolean>, version: number): Record<string, SupportedStorageTypes> {
+function cluster(
+    featureMap: Record<string, boolean>,
+    version: number,
+    acceptedCommands: number[] = [],
+    attributes: Record<string, SupportedStorageTypes> = {},
+): Record<string, SupportedStorageTypes> {
     return {
         '65528': [],
-        '65529': [],
-        '65531': [65528, 65529, 65531, 65532, 65533],
+        '65529': acceptedCommands,
+        '65531': [...Object.keys(attributes).map(Number), 65528, 65529, 65531, 65532, 65533],
         '65532': featureMap,
         '65533': 1,
+        ...attributes,
         __version__: version,
     };
 }
 
-function seedCamera(
-    store: Store,
-    fabricIndex: number,
-    features: AvsmFeature[] | undefined,
-    webRtcProvider: boolean,
-): void {
+function snapshotCapability(): SupportedStorageTypes {
+    return {
+        '0': { '0': 1920, '1': 1080 },
+        '1': 1,
+        '2': 0,
+        '3': false,
+    };
+}
+
+function seedCamera(store: Store, fabricIndex: number, seed: CameraSeed): void {
+    const { features, webRtcProvider } = seed;
     const root = 'nodes.peer1.endpoints.0';
     store[`${root}.commissioning`] = {
         peerAddress: { fabricIndex, nodeId: 15398113178295236884n },
@@ -93,7 +116,19 @@ function seedCamera(
         const featureMap = Object.fromEntries(
             (['audio', 'video', 'snapshot'] as const).map(feature => [feature, features.includes(feature)]),
         );
-        store[`nodes.peer1.endpoints.1.${CameraAvStreamManagement.id}`] = cluster(featureMap, 4);
+        const accepts = seed.acceptsCaptureSnapshot ?? features.includes('snapshot');
+        const attributes =
+            seed.snapshotCapabilities === undefined
+                ? {}
+                : {
+                      [SNAPSHOT_CAPABILITIES]: Array.from({ length: seed.snapshotCapabilities }, snapshotCapability),
+                  };
+        store[`nodes.peer1.endpoints.1.${CameraAvStreamManagement.id}`] = cluster(
+            featureMap,
+            4,
+            accepts ? [CAPTURE_SNAPSHOT] : [],
+            attributes,
+        );
     }
     if (webRtcProvider) {
         serverList.push(WebRtcTransportProvider.id);
@@ -112,10 +147,7 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
     });
 }
 
-async function cameraSupportOf(
-    features: AvsmFeature[] | undefined,
-    webRtcProvider: boolean,
-): Promise<GenericDeviceToIoBroker['cameraSupport']> {
+async function cameraSupportOf(seed: CameraSeed): Promise<GenericDeviceToIoBroker['cameraSupport']> {
     const environment = await createMatterTestEnvironment('camera-support');
     const storage = environment.get(StorageService);
     if (!(storage instanceof MockStorageService)) {
@@ -130,11 +162,14 @@ async function cameraSupportOf(
     } finally {
         await firstBoot.close();
     }
-    seedCamera(storage.store(NAMESPACE).data, fabricIndex, features, webRtcProvider);
+    seedCamera(storage.store(NAMESPACE).data, fabricIndex, seed);
 
     const controller = await createControllerNode(environment);
     const adapter = new MockControllerAdapter();
-    SubscribeManager.setAdapter(adapter as unknown as ioBroker.Adapter);
+    // The mock covers only what the converters call, as in the other controller-direction tests
+    const ioBrokerAdapter = adapter as unknown as ioBroker.Adapter;
+    const previousAdapter = SubscribeManager.adapter;
+    SubscribeManager.setAdapter(ioBrokerAdapter);
     let device: GenericDeviceToIoBroker | undefined;
     try {
         const [peer] = [...controller.peers];
@@ -144,7 +179,7 @@ async function cameraSupportOf(
             peer,
             endpoint,
             peer,
-            adapter as unknown as ioBroker.Adapter,
+            ioBrokerAdapter,
             BASE_ID,
             'controller.node.info.connection',
             'camera',
@@ -154,35 +189,72 @@ async function cameraSupportOf(
         await device?.destroy();
         adapter.clearAllTimers();
         SubscribeManager.subscribes.clear();
+        SubscribeManager.setAdapter(previousAdapter);
         await controller.close();
     }
 }
 
 describe('camera support of a controller device', () => {
     it('offers live view and snapshots for a camera with video and snapshot', async () => {
-        expect(await cameraSupportOf(['audio', 'video', 'snapshot'], true)).to.deep.equal({
-            liveView: true,
-            snapshot: true,
-        });
+        expect(await cameraSupportOf({ features: ['audio', 'video', 'snapshot'], webRtcProvider: true })).to.deep.equal(
+            { liveView: true, snapshot: true },
+        );
     });
 
     it('offers live view but no snapshot for an audio-only device such as an audio doorbell', async () => {
-        expect(await cameraSupportOf(['audio'], true)).to.deep.equal({ liveView: true, snapshot: false });
+        expect(await cameraSupportOf({ features: ['audio'], webRtcProvider: true })).to.deep.equal({
+            liveView: true,
+            snapshot: false,
+        });
     });
 
     it('offers only snapshots without a WebRTC Transport Provider', async () => {
-        expect(await cameraSupportOf(['video', 'snapshot'], false)).to.deep.equal({
+        expect(await cameraSupportOf({ features: ['video', 'snapshot'], webRtcProvider: false })).to.deep.equal({
             liveView: false,
             snapshot: true,
         });
     });
 
     it('offers no live view for a stream manager without video or audio', async () => {
-        expect(await cameraSupportOf(['snapshot'], true)).to.deep.equal({ liveView: false, snapshot: true });
+        expect(await cameraSupportOf({ features: ['snapshot'], webRtcProvider: true })).to.deep.equal({
+            liveView: false,
+            snapshot: true,
+        });
     });
 
     it('offers nothing when neither works', async () => {
-        expect(await cameraSupportOf(['video'], false)).to.equal(undefined);
-        expect(await cameraSupportOf(undefined, true)).to.equal(undefined);
+        expect(await cameraSupportOf({ features: ['video'], webRtcProvider: false })).to.equal(undefined);
+        expect(await cameraSupportOf({ features: undefined, webRtcProvider: true })).to.equal(undefined);
+    });
+
+    describe('snapshot, as the matterjs-server dashboard decides it', () => {
+        it('falls back to a non-empty SnapshotCapabilities list without the feature bit', async () => {
+            const support = await cameraSupportOf({
+                features: ['video'],
+                webRtcProvider: true,
+                acceptsCaptureSnapshot: true,
+                snapshotCapabilities: 1,
+            });
+            expect(support?.snapshot).to.equal(true);
+        });
+
+        it('is false without the feature bit or capabilities', async () => {
+            const support = await cameraSupportOf({
+                features: ['video'],
+                webRtcProvider: true,
+                acceptsCaptureSnapshot: true,
+                snapshotCapabilities: 0,
+            });
+            expect(support?.snapshot).to.equal(false);
+        });
+
+        it('is false when CaptureSnapshot is not accepted', async () => {
+            const support = await cameraSupportOf({
+                features: ['video', 'snapshot'],
+                webRtcProvider: true,
+                acceptsCaptureSnapshot: false,
+            });
+            expect(support?.snapshot).to.equal(false);
+        });
     });
 });

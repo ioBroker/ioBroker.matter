@@ -22,7 +22,7 @@ import type { NodeStateResponse } from './matter/BaseServerNode';
 import BridgedDevice, { type BridgeCreateOptions } from './matter/BridgedDevicesNode';
 import MatterController from './matter/ControllerNode';
 import { isCameraMessageCommand } from './matter/camera/CameraService';
-import { cameraOwnerOfSubscription, GuiSubscriptions } from './lib/GuiSubscriptions';
+import { cameraOwnerOfSubscription, GuiSubscriptions, type GuiUnsubscribeReason } from './lib/GuiSubscriptions';
 import MatterDevice, { type DeviceCreateOptions } from './matter/DeviceNode';
 import type { PairedNodeConfig } from './matter/GeneralMatterNode';
 import type { MessageResponse } from './matter/GeneralNode';
@@ -125,7 +125,7 @@ export class MatterAdapter extends Adapter {
                 } else {
                     this.log.debug(`Client "${clientId}: ${reason}`);
                 }
-                this.onClientUnsubscribe(clientId);
+                this.onClientUnsubscribe(clientId, reason);
             },
         });
         this.on('ready', () => this.#onReady());
@@ -436,37 +436,29 @@ export class MatterAdapter extends Adapter {
             return { error: `Adapter is still initializing`, accepted: false };
         }
 
-        if (this.#_guiSubscribes.subscribe(clientId, cameraOwner)) {
-            if (this.#stateTimeout) {
-                this.clearTimeout(this.#stateTimeout);
-            }
-            this.#stateTimeout = this.setTimeout(async () => {
-                this.#stateTimeout = undefined;
-                const states = await this.requestNodeStates();
-                await this.sendToGui({ command: 'bridgeStates', states });
-                this.refreshControllerDevices();
-            }, 100);
+        this.#_guiSubscribes.subscribe(clientId, cameraOwner);
+        if (this.#stateTimeout) {
+            this.clearTimeout(this.#stateTimeout);
         }
+        this.#stateTimeout = this.setTimeout(async () => {
+            this.#stateTimeout = undefined;
+            const states = await this.requestNodeStates();
+            await this.sendToGui({ command: 'bridgeStates', states });
+            this.refreshControllerDevices();
+        }, 100);
 
         return { accepted: true, heartbeat: 120000 };
     }
 
-    onClientUnsubscribe(clientId: string): void {
+    onClientUnsubscribe(clientId: string, reason: GuiUnsubscribeReason): void {
         this.log.debug(`Unsubscribe from ${clientId}`);
-        if (!this.#_guiSubscribes) {
-            return;
-        }
-        const cameraOwner = this.#_guiSubscribes.unsubscribe(clientId);
-        // A live view needs its page. The last page leaving also ends sessions of pages that stated no owner.
-        if (!this.#_guiSubscribes.size) {
-            this.#controller
-                ?.releaseCameraSessions()
-                .catch(error => this.log.debug(`Error ending the camera sessions: ${error}`));
-        } else if (cameraOwner !== undefined) {
-            this.#controller
-                ?.releaseCameraSessions(cameraOwner)
-                .catch(error => this.log.debug(`Error ending the camera sessions of ${cameraOwner}: ${error}`));
-        }
+        this.#_guiSubscribes?.unsubscribe(clientId, reason);
+    }
+
+    #releaseCameraSessions(owner?: string): void {
+        this.#controller
+            ?.releaseCameraSessions(owner)
+            .catch(error => this.log.debug(`Error ending the camera sessions of ${owner ?? 'every page'}: ${error}`));
     }
 
     /** True while an admin client is listening and the adapter is not unloading, so callers can skip building a payload nobody reads. */
@@ -656,7 +648,13 @@ export class MatterAdapter extends Adapter {
         this.#processObjectChangeQueue();
 
         // this allows to GUI to read the devices. So make it after all devices are loaded
-        this.#_guiSubscribes ||= new GuiSubscriptions();
+        this.#_guiSubscribes ||= new GuiSubscriptions({
+            releaseCameraSessions: owner => this.#releaseCameraSessions(owner),
+            schedule: (work, ms) => {
+                const timer = this.setTimeout(work, ms);
+                return () => this.clearTimeout(timer);
+            },
+        });
     }
 
     async requestNodeStates(options?: NodeStatesOptions): Promise<{ [uuid: string]: NodeStateResponse }> {
@@ -695,6 +693,7 @@ export class MatterAdapter extends Adapter {
 
     async #onUnload(callback: () => void): Promise<void> {
         this.#closing = true;
+        this.#_guiSubscribes?.close();
         if (this.#stateTimeout) {
             this.clearTimeout(this.#stateTimeout);
             this.#stateTimeout = undefined;

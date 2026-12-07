@@ -1,3 +1,4 @@
+import type { SessionEndCause } from './matter/camera/cameraTypes';
 import type { CameraSessionEndedData, CameraStreamEvictedData, WebRtcCallbackData } from './matter/camera/wireTypes';
 
 export interface MatterAdapterConfig extends ioBroker.AdapterConfig {
@@ -290,8 +291,14 @@ export type CameraGuiEvent = {
     | { event: 'webrtc_callback'; data: WithGuiNodeId<WebRtcCallbackData> }
     | {
           event: 'camera_session_ended';
-          /** `requested_by`: the page whose `camera_stop_stream` ended the session. */
-          data: WithGuiNodeId<CameraSessionEndedData> & { requested_by?: string };
+          /**
+           * `requested_by`: the page whose `camera_stop_stream` ended the session. `released`: the adapter ended it,
+           * as the owner's page went away.
+           */
+          data: Omit<WithGuiNodeId<CameraSessionEndedData>, 'cause'> & {
+              cause: SessionEndCause;
+              requested_by?: string;
+          };
       }
     | { event: 'camera_stream_evicted'; data: WithGuiNodeId<CameraStreamEvictedData> }
 );

@@ -24,6 +24,7 @@ import {
 } from '@matter/main/behaviors';
 import { type DecodedEventData, Read } from '@matter/main/protocol';
 import { CameraAvStreamManagementClient } from '@matter/main/behaviors/camera-av-stream-management';
+import { CameraAvStreamManagement } from '@matter/main/clusters/camera-av-stream-management';
 import { WebRtcTransportProviderClient } from '@matter/main/behaviors/web-rtc-transport-provider';
 import type { GenericDevice } from '../../lib';
 import { PropertyType } from '../../lib/devices/DeviceStateObject';
@@ -1032,18 +1033,26 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
     }
 
     /**
-     * What the endpoint offers for the camera view of the admin: live view needs a WebRTC Transport Provider fed by
-     * an AV Stream Management with the Video or Audio feature, a snapshot needs its Snapshot feature (an Audio
-     * Doorbell has neither Video nor Snapshot). `undefined` when the endpoint offers neither.
+     * What the endpoint offers for the camera view of the admin, as the matterjs-server dashboard decides it:
+     * - live view: a WebRTC Transport Provider fed by an AV Stream Management with the Video or Audio feature;
+     * - snapshot: CaptureSnapshot in the AcceptedCommandList, and the Snapshot feature or, for cameras that leave the
+     *   feature bit unset, a non-empty SnapshotCapabilities list.
+     *
+     * An Audio Doorbell has neither Video nor Snapshot. `undefined` when the endpoint offers neither.
      */
     get cameraSupport(): { liveView: boolean; snapshot: boolean } | undefined {
-        const features = this.appEndpoint.maybeGlobalsOf(CameraAvStreamManagementClient)?.featureMap;
-        if (features === undefined) {
+        const globals = this.appEndpoint.maybeGlobalsOf(CameraAvStreamManagementClient);
+        if (globals === undefined) {
             return undefined;
         }
+        const features = globals.featureMap;
         const liveView =
             (features.video || features.audio) && this.appEndpoint.behaviors.has(WebRtcTransportProviderClient);
-        const snapshot = features.snapshot;
+        const snapshotCapabilities =
+            this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient)?.snapshotCapabilities ?? [];
+        const snapshot =
+            globals.acceptedCommandList.includes(CameraAvStreamManagement.commands.captureSnapshot.id) &&
+            (features.snapshot || snapshotCapabilities.length > 0);
         return liveView || snapshot ? { liveView, snapshot } : undefined;
     }
 

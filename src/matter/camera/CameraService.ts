@@ -645,10 +645,6 @@ export class CameraService implements CameraNodeAccess {
     }
 
     #sessionEnded(ended: CameraSessionEnded): void {
-        // A session the page released itself was answered by its own `camera_stop_stream`
-        if (ended.cause === 'released') {
-            return;
-        }
         const event: CameraGuiEvent = {
             event: 'camera_session_ended',
             ...(ended.ownerId === undefined ? {} : { owner: ended.ownerId }),

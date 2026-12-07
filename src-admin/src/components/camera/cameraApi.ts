@@ -254,6 +254,7 @@ function privacyModeText(mode: CameraPrivacyMode): string {
         case 'soft_recording_mode_enabled':
             return I18n.t('recording privacy mode');
     }
+    return mode;
 }
 
 function errorCodeText(errorCode: number): string | undefined {
@@ -277,24 +278,6 @@ function fieldText(value: unknown): string {
     return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
         ? String(value)
         : (JSON.stringify(value) ?? '');
-}
-
-function isPrivacyMode(value: unknown): value is CameraPrivacyMode {
-    return (
-        value === 'hard_mode_on' || value === 'soft_livestream_mode_enabled' || value === 'soft_recording_mode_enabled'
-    );
-}
-
-function listOf<T>(value: unknown, isEntry: (entry: unknown) => entry is T): T[] {
-    return Array.isArray(value) ? value.filter(isEntry) : [];
-}
-
-function isNumber(value: unknown): value is number {
-    return typeof value === 'number';
-}
-
-function isString(value: unknown): value is string {
-    return typeof value === 'string';
 }
 
 /** Error 102's `bound`: the request field over the camera's limit. */
@@ -334,9 +317,7 @@ export function cameraErrorText(error: unknown): string {
                         : `${base} (${fieldText(details.reason)})`;
             }
         case CAMERA_PRIVACY_MODE_ERROR_CODE: {
-            const modes = listOf(details.modes, isString).map(mode =>
-                isPrivacyMode(mode) ? privacyModeText(mode) : mode,
-            );
+            const modes = Array.isArray(details.modes) ? details.modes.map(privacyModeText) : [];
             return modes.length > 0 ? `${base}: ${modes.join(', ')}` : base;
         }
         case CAMERA_RESOURCE_EXHAUSTED_ERROR_CODE:
@@ -344,11 +325,11 @@ export function cameraErrorText(error: unknown): string {
         case CAMERA_STREAM_IN_USE_ERROR_CODE:
             return `${base} (#${fieldText(details.stream_id)})`;
         case CAMERA_NOT_SUPPORTED_ERROR_CODE: {
-            const clusters = listOf(details.missing_clusters, isNumber).map(
-                id => `0x${id.toString(16).padStart(4, '0')}`,
-            );
+            const clusters = Array.isArray(details.missing_clusters)
+                ? details.missing_clusters.map((id: number) => `0x${id.toString(16).padStart(4, '0')}`)
+                : [];
             return clusters.length > 0 ? `${base}. ${I18n.t('Missing clusters: %s', clusters.join(', '))}` : base;
         }
     }
-    return base;
+    return error.message;
 }

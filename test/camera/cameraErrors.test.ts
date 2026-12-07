@@ -51,7 +51,7 @@ describe('camera server errors', () => {
         });
     });
 
-    it('states one message per reason, over the vocabulary the client package publishes', () => {
+    it('states one distinct message for each reason in CAMERA_INCOMPATIBLE_REASONS', () => {
         // Only this test keeps the emitter in sync with CAMERA_INCOMPATIBLE_REASONS.
         const messages = CAMERA_INCOMPATIBLE_REASONS.map(
             reason => JSON.parse(ServerError.cameraStreamIncompatible(detailFor(reason)).message).message,
@@ -172,6 +172,22 @@ describe('camera server errors', () => {
         expect(bounds.message).to.equal(
             '{"message":"Camera cannot serve the requested stream parameters","reason":"bounds","track":"audio","device":[],"requested":[],"bound":{"field":"sample_rate","requested":"1","limit":"2"},"device_status":1}',
         );
+    });
+
+    // Upstream parses with the client package's ServerCommandError; the admin's CameraCommandError lives in the
+    // separately compiled src-admin, so this checks the backend side of the same contract: a JSON object.
+    it('produces details the client parses under the same code', () => {
+        const errors = [
+            ServerError.cameraStreamIncompatible(detailFor('feature')),
+            ServerError.cameraResourceExhausted({ allocated: [] }),
+            ServerError.cameraStreamInUse({ streamId: 1 }),
+            ServerError.cameraNotSupported({ missingClusters: [0x551] }),
+            ServerError.cameraPrivacyMode({ modes: ['hard_mode_on'], deviceStatus: 0xcb }),
+        ];
+        for (const error of errors) {
+            const details: unknown = JSON.parse(error.message);
+            expect(details, String(error.code)).to.be.an('object').that.has.property('message').that.is.a('string');
+        }
     });
 
     it('names the clusters an endpoint is missing', () => {

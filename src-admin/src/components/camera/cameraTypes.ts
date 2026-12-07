@@ -144,7 +144,8 @@ export interface CameraSessionEndedData {
     node_id: CameraNodeId;
     endpoint_id: number;
     webrtc_session_id: number;
-    cause: 'peer' | 'other_connection' | 'camera_restarted' | 'camera_dropped' | 'node_removed';
+    /** `released`: the adapter ended the session, as this page's subscription went away. */
+    cause: 'peer' | 'other_connection' | 'camera_restarted' | 'camera_dropped' | 'node_removed' | 'released';
     reason?: number;
     client_session_key?: string;
     /** The page whose `camera_stop_stream` ended the session. */

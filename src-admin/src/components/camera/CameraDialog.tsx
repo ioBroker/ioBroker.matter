@@ -55,8 +55,8 @@ interface CameraDialogProps {
     client: CameraClient;
     camera: CameraViewRequest;
     onClose: () => void;
-    /** Called when a live view starts or ends: while one runs, the dialog must not be replaced. */
-    onLiveChange: (live: boolean) => void;
+    /** Called on every stream state change; `active` while the stream is connecting or streaming. */
+    onStreamActiveChange: (active: boolean) => void;
 }
 
 interface CameraDialogState {
@@ -179,7 +179,7 @@ export default class CameraDialog extends Component<CameraDialogProps, CameraDia
 
     private onStreamState(streamState: StreamState, errorMessage: string | null): void {
         if (!this.unmounted) {
-            this.props.onLiveChange(streamState === 'connecting' || streamState === 'streaming');
+            this.props.onStreamActiveChange(streamState === 'connecting' || streamState === 'streaming');
         }
         const streaming = streamState === 'streaming';
         const state: Partial<CameraDialogState> = {

@@ -480,5 +480,6 @@
     "Unmute": "Réactiver le son",
     "Mute": "Couper le son",
     "Talking is not available for this stream": "Parler n'est pas disponible pour ce flux",
-    "Live view is not supported on this device": "La vue en direct n'est pas prise en charge sur cet appareil"
+    "Live view is not supported on this device": "La vue en direct n'est pas prise en charge sur cet appareil",
+    "Close the current live view first": "Fermez d'abord la vue en direct actuelle"
 }

@@ -480,5 +480,6 @@
     "Unmute": "Увімкнути звук",
     "Mute": "Вимкнути звук",
     "Talking is not available for this stream": "Розмова недоступна для цього потоку",
-    "Live view is not supported on this device": "Пряма трансляція не підтримується цим пристроєм"
+    "Live view is not supported on this device": "Пряма трансляція не підтримується цим пристроєм",
+    "Close the current live view first": "Спочатку закрийте поточний перегляд наживо"
 }

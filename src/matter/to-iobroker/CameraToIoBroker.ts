@@ -32,6 +32,8 @@ interface StreamSetting {
     readOnly?: true;
     /** The attributes that hold the minimum and maximum of a level. */
     range?: readonly [StreamAttribute, StreamAttribute];
+    /** A value that wraps around at this number, such as an angle. */
+    modulo?: number;
 }
 
 const STREAM_SETTINGS: readonly StreamSetting[] = [
@@ -41,7 +43,7 @@ const STREAM_SETTINGS: readonly StreamSetting[] = [
     { state: 'nightVision', attribute: 'nightVision', kind: 'number' },
     { state: 'nightVisionIllumination', attribute: 'nightVisionIllum', kind: 'number' },
     { state: 'hdr', attribute: 'hdrModeEnabled', kind: 'boolean' },
-    { state: 'imageRotation', attribute: 'imageRotation', kind: 'number' },
+    { state: 'imageRotation', attribute: 'imageRotation', kind: 'number', modulo: 360 },
     { state: 'imageFlipHorizontal', attribute: 'imageFlipHorizontal', kind: 'boolean' },
     { state: 'imageFlipVertical', attribute: 'imageFlipVertical', kind: 'boolean' },
     { state: 'speakerMuted', attribute: 'speakerMuted', kind: 'boolean' },
@@ -100,18 +102,12 @@ interface MotionZone {
     name?: string;
 }
 
-/**
- * The zones of a camera that report motion: privacy and focus zones never trigger, and a zone without a trigger
- * generates no events.
- */
+/** The zones of a camera that report motion: privacy and focus zones never trigger. */
 function motionZonesOf(endpoint: Endpoint): MotionZone[] {
-    const zoneManagement = endpoint.maybeStateOf(ZoneManagementClient);
-    const triggered = new Set((zoneManagement?.triggers ?? []).map(({ zoneId }) => zoneId));
-    return (zoneManagement?.zones ?? [])
+    return (endpoint.maybeStateOf(ZoneManagementClient)?.zones ?? [])
         .filter(
-            ({ zoneId, twoDCartesianZone }) =>
-                triggered.has(zoneId) &&
-                (twoDCartesianZone === undefined || twoDCartesianZone.use === ZoneManagement.ZoneUse.Motion),
+            ({ twoDCartesianZone }) =>
+                twoDCartesianZone === undefined || twoDCartesianZone.use === ZoneManagement.ZoneUse.Motion,
         )
         .map(({ zoneId, twoDCartesianZone }) => ({ zoneId, name: twoDCartesianZone?.name }));
 }
@@ -123,17 +119,23 @@ function zoneOf(data: unknown): number | undefined {
     return typeof data.zone === 'number' ? data.zone : undefined;
 }
 
-/** A state value as a boolean: true, false, 1, 0 and their strings; anything else is no valid value. */
 function booleanOf(value: unknown): boolean | undefined {
-    switch (value) {
-        case true:
-        case 1:
+    if (typeof value === 'boolean') {
+        return value;
+    }
+    if (typeof value === 'number') {
+        return Number.isNaN(value) ? undefined : value !== 0;
+    }
+    if (typeof value !== 'string') {
+        return undefined;
+    }
+    switch (value.trim().toLowerCase()) {
         case 'true':
+        case 'on':
         case '1':
             return true;
-        case false:
-        case 0:
         case 'false':
+        case 'off':
         case '0':
             return false;
         default:
@@ -141,13 +143,19 @@ function booleanOf(value: unknown): boolean | undefined {
     }
 }
 
-/** A state value as an integer within the limits; undefined for no number or a value an enumeration lacks. */
-function integerOf(value: unknown, { min, max, values }: Limits): number | undefined {
+/**
+ * A state value as an integer within the limits, or wrapped around `modulo`; undefined for no number or a value an
+ * enumeration lacks.
+ */
+function integerOf(value: unknown, { min, max, values }: Limits, modulo?: number): number | undefined {
     const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
     if (!Number.isFinite(number)) {
         return undefined;
     }
     const integer = Math.round(number);
+    if (modulo !== undefined) {
+        return ((integer % modulo) + modulo) % modulo;
+    }
     if (values !== undefined) {
         return values.includes(integer) ? integer : undefined;
     }
@@ -184,8 +192,10 @@ async function ensureFileStorage(adapter: MatterAdapter): Promise<void> {
  * zones and the button of an audio doorbell. A camera with snapshots gets a snapshot button that stores the picture as
  * a file whose URL is the URL state.
  *
- * Zone motion starts false and is reset when the node goes offline, as zones report only changes. A zone that stays
- * triggered across a reconnect therefore reads false until its next ZoneTriggered event.
+ * Zone motion starts false, as zones report only changes, and is reset when the node is offline (Disconnected or
+ * WaitingForDeviceDiscovery). While it reconnects, matter.js keeps the subscription's event position and replays the
+ * events it missed, so the zones keep their state. A zone that stays triggered across an offline time reads false until
+ * its next ZoneTriggered event.
  */
 export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord> {
     readonly #ioBrokerDevice: Camera;
@@ -261,7 +271,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         }
         const endpointId = this.appEndpoint.number;
         const clusterId = CameraAvStreamManagement.Cluster.id;
-        for (const { state, attribute, kind, readOnly, range } of STREAM_SETTINGS) {
+        for (const { state, attribute, kind, readOnly, range, modulo } of STREAM_SETTINGS) {
             const [deviceMin, deviceMax] = range?.map(name => settings[name]) ?? [];
             const limits = this.#limitsOf(state, deviceMin, deviceMax);
             this.enableCustomStateForAttribute(state, {
@@ -272,16 +282,23 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
                 changeHandler: readOnly
                     ? undefined
                     : async value => {
-                          const converted = kind === 'boolean' ? booleanOf(value) : integerOf(value, limits);
+                          const converted = kind === 'boolean' ? booleanOf(value) : integerOf(value, limits, modulo);
+                          const current = this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient)?.[attribute];
                           if (converted === undefined) {
-                              this.#adapter.log.warn(
-                                  `${this.name}: ${JSON.stringify(value)} is no valid value for ${state}`,
-                              );
-                              return;
+                              this.#warnInvalid(state, value);
+                          } else {
+                              await this.appEndpoint.setStateOf(CameraAvStreamManagementClient, {
+                                  [attribute]: converted,
+                              });
+                              if (converted !== current) {
+                                  return;
+                              }
                           }
-                          await this.appEndpoint.setStateOf(CameraAvStreamManagementClient, {
-                              [attribute]: converted,
-                          });
+                          // The camera reports no change, so the state would keep the written value unacknowledged
+                          await this.updateCustomIoBrokerState(
+                              state,
+                              this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient)?.[attribute],
+                          );
                       },
             });
         }
@@ -308,13 +325,24 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
                 attributeName: 'mptzPosition',
                 convertValue: (position?: CameraAvSettingsUserLevelManagement.Mptz) => position?.[field],
                 common: limits,
-                changeHandler: value => {
+                changeHandler: async value => {
                     const converted = integerOf(value, limits);
+                    const current = this.appEndpoint.maybeStateOf(
+                        CameraAvSettingsUserLevelManagementClient,
+                    )?.mptzPosition;
                     if (converted === undefined) {
-                        this.#adapter.log.warn(`${this.name}: ${JSON.stringify(value)} is no valid value for ${state}`);
-                        return;
+                        this.#warnInvalid(state, value);
+                    } else {
+                        await this.#movePtz(field, converted);
+                        if (converted !== current?.[field]) {
+                            return;
+                        }
                     }
-                    return this.#movePtz(field, converted);
+                    // The camera reports no change, so the state would keep the written value unacknowledged
+                    await this.updateCustomIoBrokerState(
+                        state,
+                        this.appEndpoint.maybeStateOf(CameraAvSettingsUserLevelManagementClient)?.mptzPosition,
+                    );
                 },
             });
         }
@@ -361,18 +389,28 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
             return Promise.resolve();
         }
         this.#pendingPtz[field] = value;
-        if (this.#ptzMove === undefined) {
-            const { promise: done, resolver: resolve } = createPromise<void>();
-            const timer = this.#adapter.setTimeout(() => {
-                this.#ptzMove = undefined;
-                const position = this.#pendingPtz;
-                this.#pendingPtz = {};
-                // Never rejects: a refused move is logged
-                void this.#sendPtzPosition(position).finally(resolve);
-            }, PTZ_COLLECT_MS);
-            this.#ptzMove = { timer, done, resolve };
+        if (this.#ptzMove !== undefined) {
+            return this.#ptzMove.done;
         }
-        return this.#ptzMove.done;
+        const { promise: done, resolver: resolve } = createPromise<void>();
+        const send = (): void => {
+            this.#ptzMove = undefined;
+            const position = this.#pendingPtz;
+            this.#pendingPtz = {};
+            // Never rejects: a refused move is logged
+            void this.#sendPtzPosition(position).finally(resolve);
+        };
+        const timer = this.#adapter.setTimeout(send, PTZ_COLLECT_MS);
+        this.#ptzMove = { timer, done, resolve };
+        // No timer while the adapter stops
+        if (!timer) {
+            send();
+        }
+        return done;
+    }
+
+    #warnInvalid(state: string, value: unknown): void {
+        this.#adapter.log.warn(`${this.name}: ${JSON.stringify(value)} is no valid value for ${state}`);
     }
 
     async #sendPtzPosition(position: CameraAvSettingsUserLevelManagement.Mptz): Promise<void> {
@@ -406,12 +444,9 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
 
     async #updatePresetStates(presets?: CameraAvSettingsUserLevelManagement.MptzPreset[]): Promise<void> {
         this.#presetIds = (presets ?? []).map(({ presetId }) => presetId);
-        if (!this.#ioBrokerDevice.hasCustomState('ptzPreset')) {
-            return;
+        if (this.#ioBrokerDevice.hasCustomState('ptzPreset')) {
+            await this.#ioBrokerDevice.updateCustomModes('ptzPreset', presetStates(presets));
         }
-        await this.#adapter.extendObjectAsync(`${this.baseId}.ptzPreset`, {
-            common: { states: presetStates(presets) },
-        });
     }
 
     #enableMotionStates(): void {
@@ -428,7 +463,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         if (!this.appEndpoint.behaviors.has(ZoneManagementClient)) {
             return;
         }
-        if (!this.#motionFromOccupancy && this.#zones.length > 0) {
+        if (!this.#motionFromOccupancy) {
             this.enableCustomStateForAttribute('motion', {});
         }
         for (const { zoneId } of this.#zones) {
@@ -447,9 +482,9 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
             eventName: 'zoneStopped',
             handler: event => this.#zoneChanged(zoneOf(event.data), false),
         });
-        // A zoneStopped missed while offline would leave the zone triggered
+        // A camera reboot or a lost event buffer while offline would leave a zone triggered
         this.#observers.on(this.node.lifecycle.connectionStateChanged, state => {
-            if (state !== NodeConnectionState.Connected) {
+            if (state === NodeConnectionState.Disconnected || state === NodeConnectionState.WaitingForDeviceDiscovery) {
                 this.#clearZones().catch(error =>
                     this.#adapter.log.warn(`${this.name}: cannot reset the motion states: ${errorText(error)}`),
                 );
@@ -498,13 +533,16 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         });
     }
 
-    /** An Audio Doorbell and an Intercom have no snapshots, so nothing would ever set their URL. */
+    get #hasSnapshots(): boolean {
+        return !!this.appEndpoint.behaviors.typeFor(CameraAvStreamManagementClient)?.features.snapshot;
+    }
+
+    /** The type detector needs the URL to detect a camera, so it exists even where no snapshot can fill it. */
     #enableSnapshotStates(): void {
-        if (!this.appEndpoint.behaviors.typeFor(CameraAvStreamManagementClient)?.features.snapshot) {
-            return;
-        }
         this.enableDeviceTypeStateForAttribute(PropertyType.Url);
-        this.enableCustomStateForAttribute('snapshot', { changeHandler: () => this.takeSnapshot() });
+        if (this.#hasSnapshots) {
+            this.enableCustomStateForAttribute('snapshot', { changeHandler: () => this.takeSnapshot() });
+        }
     }
 
     /**
@@ -550,6 +588,11 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
 
     async initializeStates(): Promise<void> {
         await super.initializeStates();
+        if (!this.#hasSnapshots) {
+            await this.#adapter.extendObjectAsync(`${this.baseId}.URL`, {
+                common: { desc: 'Stays empty: the camera cannot take snapshots' },
+            });
+        }
         // Zones report only changes, so they start without motion
         for (const { zoneId } of this.#zones) {
             await this.#updateCustomValue(cameraZoneStateName(zoneId), this.#triggeredZones.has(zoneId));

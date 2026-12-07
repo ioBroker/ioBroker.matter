@@ -138,7 +138,8 @@ export class MockControllerAdapter {
     unsubscribeStates(): void {}
     refreshControllerDevices(): void {}
 
-    setTimeout(callback: () => void, ms: number): NodeJS.Timeout {
+    /** Returns no timer only in subclasses that model an adapter that is stopping. */
+    setTimeout(callback: () => void, ms: number): NodeJS.Timeout | undefined {
         const timer = setTimeout(() => {
             this.#timers.delete(timer);
             callback();

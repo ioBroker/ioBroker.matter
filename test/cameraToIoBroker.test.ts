@@ -8,14 +8,18 @@ import {
     EventNumber,
     MockStorageService,
     NodeConnectionState,
+    NodeId,
     ServerNode,
     StorageService,
+    type ClientNode,
     type Endpoint,
     type Environment,
     type SupportedStorageTypes,
 } from '@matter/main';
 import { FabricAuthority } from '@matter/main/protocol';
 import { Status, StatusResponseError } from '@matter/main/types';
+import { GeneralMatterNode } from '../src/matter/GeneralMatterNode';
+import type { MatterAdapter } from '../src/main';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
 import { MockControllerAdapter } from './helpers/mockControllerAdapter';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
@@ -84,8 +88,6 @@ interface CameraOptions {
     occupancy?: boolean;
     /** The Snapshot feature. Default true. */
     snapshot?: boolean;
-    /** Triggers for the zones. Default true. */
-    zoneTriggers?: boolean;
 }
 
 function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): void {
@@ -166,6 +168,7 @@ function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): 
             '20': false, // SoftLivestreamPrivacyModeEnabled
             '21': false, // HardPrivacyModeOn
             '22': 2, // NightVision: Auto
+            '34': 90, // ImageRotation
             '25': false, // SpeakerMuted
             '26': 40, // SpeakerVolumeLevel
             '27': 200, // SpeakerMaxLevel
@@ -178,7 +181,7 @@ function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): 
             snapshot: options.snapshot ?? true,
             privacy: true,
             speaker: true,
-            imageControl: false,
+            imageControl: true,
             watermark: false,
             onScreenDisplay: false,
             localStorage: false,
@@ -188,12 +191,12 @@ function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): 
         [5, 9, 11],
     );
     if (ptzAndZones) {
-        seedPtzAndZones(store, ep, options.zoneTriggers ?? true);
+        seedPtzAndZones(store, ep);
     }
     seedSwitch(store, ep, options.doorbellButton);
 }
 
-function seedPtzAndZones(store: Store, ep: string, zoneTriggers: boolean): void {
+function seedPtzAndZones(store: Store, ep: string): void {
     store[`${ep}.${CAMERA_AV_SETTINGS}`] = cluster(
         {
             '0': { pan: 10, tilt: -5, zoom: 1 }, // MptzPosition
@@ -242,14 +245,7 @@ function seedPtzAndZones(store: Store, ep: string, zoneTriggers: boolean): void 
                     twoDCartesianZone: { name: 'Street', use: 0, vertices: [] },
                 },
             ],
-            // Triggers: zone 4 has none, so it never reports motion
-            '3': (zoneTriggers ? [1, 2, 3] : []).map(zoneId => ({
-                zoneId,
-                initialDuration: 10,
-                augmentationDuration: 5,
-                maxDuration: 60,
-                blindDuration: 10,
-            })),
+            '3': [], // Triggers
             '4': 5, // SensitivityMax
         },
         { twoDimensionalCartesianZone: true, perZoneSensitivity: false, userDefined: false, focusZones: false },
@@ -293,6 +289,10 @@ interface SnapshotCall {
     endpointId: number;
 }
 
+function isStatesRecord(value: unknown): value is Record<string, string> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /** The mock adapter, plus file storage and the controller the snapshot state asks. */
 class CameraTestAdapter extends MockControllerAdapter {
     readonly files = new Map<string, Buffer>();
@@ -300,6 +300,8 @@ class CameraTestAdapter extends MockControllerAdapter {
     readonly warnings = new Array<string>();
     snapshotFailure?: Error;
     snapshotCodec = 0;
+    /** Models an adapter that is stopping, whose setTimeout returns no timer. */
+    timersStopped = false;
     controllerNode?: {
         captureCameraSnapshot: (nodeId: bigint, endpointId: number) => Promise<unknown>;
     } = {
@@ -327,7 +329,23 @@ class CameraTestAdapter extends MockControllerAdapter {
     }
 
     async setForeignObjectAsync(id: string, obj: ioBroker.SettableObject): Promise<void> {
-        this.objects.set(id, { ...obj, _id: id } as unknown as ioBroker.Object);
+        const key = id.startsWith(`${this.namespace}.`) ? id.substring(this.namespace.length + 1) : id;
+        this.objects.set(key, { ...obj, _id: id } as unknown as ioBroker.Object);
+    }
+
+    /** js-controller merges `common.states` deeply, so a value missing from the new list stays. */
+    async extendObjectAsync(id: string, obj: Partial<ioBroker.Object>): Promise<void> {
+        const previous: unknown = (await this.getObjectAsync(id))?.common.states;
+        await super.extendObjectAsync(id, obj);
+        const merged = await this.getObjectAsync(id);
+        const states: unknown = merged?.common.states;
+        if (merged && isStatesRecord(previous) && isStatesRecord(states)) {
+            merged.common.states = { ...previous, ...states };
+        }
+    }
+
+    setTimeout(callback: () => void, ms: number): NodeJS.Timeout | undefined {
+        return this.timersStopped ? undefined : super.setTimeout(callback, ms);
     }
 
     async writeFileAsync(namespace: string, name: string, data: Buffer): Promise<void> {
@@ -383,10 +401,10 @@ function catchCameraWrites(endpoint: Endpoint): CameraWrites {
     return writes;
 }
 
-async function withCamera(
+async function withCameraPeer<T>(
     options: CameraOptions,
-    action: (device: GenericDeviceToIoBroker, adapter: CameraTestAdapter, writes: CameraWrites) => Promise<void>,
-): Promise<void> {
+    action: (peer: ClientNode, adapter: CameraTestAdapter) => Promise<T>,
+): Promise<T> {
     const environment = await createMatterTestEnvironment('camera-to-iobroker');
     const storage = environment.get(StorageService);
     if (!(storage instanceof MockStorageService)) {
@@ -406,12 +424,24 @@ async function withCamera(
     const controller = await createControllerNode(environment);
     const adapter = new CameraTestAdapter();
     SubscribeManager.setAdapter(adapter as unknown as ioBroker.Adapter);
-    let device: GenericDeviceToIoBroker | undefined;
     try {
         const [peer] = [...controller.peers];
+        return await action(peer, adapter);
+    } finally {
+        adapter.clearAllTimers();
+        SubscribeManager.subscribes.clear();
+        await controller.close();
+    }
+}
+
+async function withCamera(
+    options: CameraOptions,
+    action: (device: GenericDeviceToIoBroker, adapter: CameraTestAdapter, writes: CameraWrites) => Promise<void>,
+): Promise<void> {
+    await withCameraPeer(options, async (peer, adapter) => {
         const endpoint = peer.endpoints.for(1);
         await adapter.extendObjectAsync(BASE_ID, { type: 'device', common: { name: 'camera' }, native: {} });
-        device = await ioBrokerDeviceFabric(
+        const device = await ioBrokerDeviceFabric(
             peer,
             endpoint,
             peer,
@@ -420,13 +450,12 @@ async function withCamera(
             'controller.node.info.connection',
             'camera',
         );
-        await action(device, adapter, catchCameraWrites(endpoint));
-    } finally {
-        await device?.destroy();
-        adapter.clearAllTimers();
-        SubscribeManager.subscribes.clear();
-        await controller.close();
-    }
+        try {
+            await action(device, adapter, catchCameraWrites(endpoint));
+        } finally {
+            await device.destroy();
+        }
+    });
 }
 
 const CAMERA = 0x142;
@@ -512,11 +541,12 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             ]);
             // The camera has no attribute, feature or cluster for these
             expect(
-                states.filter(name => ['hdr', 'microphoneMuted', 'imageRotation', 'doorbell'].includes(name)),
+                states.filter(name => ['hdr', 'microphoneMuted', 'imageFlipHorizontal', 'doorbell'].includes(name)),
             ).to.deep.equal([]);
-            // A privacy zone never reports motion, and a zone without a trigger neither
+            // A privacy zone never reports motion
             expect(states).to.not.include('zone2');
-            expect(states).to.not.include('zone4');
+            // The camera has no trigger for zone 4 yet, but one can be set up in its app
+            expect(states).to.include('zone4');
 
             expect(adapter.valueOf(BASE_ID, 'privacyLivestream')).to.equal(false);
             expect(adapter.valueOf(BASE_ID, 'nightVision')).to.equal(2);
@@ -538,7 +568,8 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             expect(common('privacyHard')).to.include({ write: false });
             expect(common('nightVision').states).to.deep.equal({ '0': 'Off', '1': 'On', '2': 'Auto' });
             expect(common('ptzPreset').states).to.deep.equal({ '1': 'Door', '2': 'Preset 2' });
-            expect(common('zone1').desc).to.equal('Motion in zone "Garden"');
+            expect(common('zone1').desc).to.match(/^Motion in zone "Garden"\. .*trigger/);
+            expect(common('URL').desc).to.equal(undefined);
         });
     }).timeout(20000);
 
@@ -650,8 +681,9 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             async (device, adapter) => {
                 expect(device.constructor.name).to.equal('CameraToIoBroker');
                 expect(adapter.statesBelow(BASE_ID)).to.include('doorbell');
-                // Without snapshots nothing would ever set the URL
-                expect(adapter.statesBelow(BASE_ID)).to.not.include('URL');
+                // The type detector needs the URL, but without snapshots it stays empty
+                expect(adapter.statesBelow(BASE_ID)).to.include('URL');
+                expect(adapter.objects.get(`${BASE_ID}.URL`)?.common.desc).to.match(/cannot take snapshots/);
                 expect(adapter.statesBelow(BASE_ID)).to.not.include('snapshot');
 
                 await trigger(device, SWITCH, 1, 'initialPress', { newPosition: 1 });
@@ -659,23 +691,34 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             },
         );
     }).timeout(20000);
-    it('resets motion when the camera goes offline', async () => {
+    it('keeps motion while the camera reconnects, as missed events are replayed', async () => {
         await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
             await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { zone: 1, reason: 0 });
-            expect(adapter.valueOf(BASE_ID, 'zone1')).to.equal(true);
-
-            // The zoneStopped event of zone 1 is lost while the camera is offline
             device.node.lifecycle.connectionStateChanged.emit(NodeConnectionState.Reconnecting);
             await settle();
-            expect(adapter.valueOf(BASE_ID, 'zone1')).to.equal(false);
-            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
-
-            // The zone counts again from the next event on
-            await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { zone: 3, reason: 0 });
-            await trigger(device, ZONE_MANAGEMENT, 1, 'zoneStopped', { zone: 3, reason: 0 });
-            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
+            expect(adapter.valueOf(BASE_ID, 'zone1')).to.equal(true);
+            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(true);
         });
     }).timeout(20000);
+
+    for (const state of [NodeConnectionState.Disconnected, NodeConnectionState.WaitingForDeviceDiscovery]) {
+        it(`resets motion when the camera is offline (${NodeConnectionState[state]})`, async () => {
+            await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
+                await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { zone: 1, reason: 0 });
+                expect(adapter.valueOf(BASE_ID, 'zone1')).to.equal(true);
+
+                device.node.lifecycle.connectionStateChanged.emit(state);
+                await settle();
+                expect(adapter.valueOf(BASE_ID, 'zone1')).to.equal(false);
+                expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
+
+                // The zone counts again from the next event on
+                await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { zone: 3, reason: 0 });
+                await trigger(device, ZONE_MANAGEMENT, 1, 'zoneStopped', { zone: 3, reason: 0 });
+                expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
+            });
+        }).timeout(20000);
+    }
 
     it('ignores a zone event without a zone', async () => {
         await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
@@ -713,17 +756,27 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             await write(adapter, 'speakerVolume', '25');
             await write(adapter, 'privacyLivestream', 'false');
             await write(adapter, 'statusLight', 0);
+            await write(adapter, 'statusLight', 'ON');
+            await write(adapter, 'statusLight', 'Off');
+            await write(adapter, 'statusLight', 2);
+            await write(adapter, 'imageRotation', 450);
+            await write(adapter, 'imageRotation', -90);
             expect(writes.attributes).to.deep.equal([
                 { speakerVolumeLevel: 200 },
                 { speakerVolumeLevel: 25 },
                 { softLivestreamPrivacyModeEnabled: false },
                 { statusLightEnabled: false },
+                { statusLightEnabled: true },
+                { statusLightEnabled: false },
+                { statusLightEnabled: true },
+                { imageRotation: 90 },
+                { imageRotation: 270 },
             ]);
 
             await write(adapter, 'speakerVolume', 'loud');
             await write(adapter, 'privacyLivestream', 'yes');
             await write(adapter, 'nightVision', 7);
-            expect(writes.attributes).to.have.length(4);
+            expect(writes.attributes).to.have.length(9);
 
             await write(adapter, 'ptzPan', 1000);
             await write(adapter, 'ptzZoom', 0);
@@ -744,11 +797,16 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
                 { presetId: 1, name: 'Door', settings: {} },
                 { presetId: 3, name: 'Garage', settings: {} },
             ]);
+            // Preset 2 is gone
             const common = adapter.objects.get(`${BASE_ID}.ptzPreset`)!.common as ioBroker.StateCommon;
             expect(common.states).to.deep.equal({ '1': 'Door', '3': 'Garage' });
 
             await write(adapter, 'ptzPreset', 3);
-            expect(writes.commands).to.deep.equal([{ name: 'mptzMoveToPreset', request: { presetId: 3 } }]);
+            await write(adapter, 'ptzPreset', 'Garage');
+            expect(writes.commands).to.deep.equal([
+                { name: 'mptzMoveToPreset', request: { presetId: 3 } },
+                { name: 'mptzMoveToPreset', request: { presetId: 3 } },
+            ]);
         });
     }).timeout(20000);
 
@@ -762,10 +820,43 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
         });
     }).timeout(20000);
 
-    it('shows no motion for zones without triggers', async () => {
-        await withCamera({ deviceType: CAMERA, zoneTriggers: false }, async (_device, adapter) => {
-            const states = adapter.statesBelow(BASE_ID);
-            expect(states.filter(name => name === 'motion' || name.startsWith('zone'))).to.deep.equal([]);
+    it('shows the value of the camera again after an invalid write or one that changes nothing', async () => {
+        await withCamera({ deviceType: CAMERA }, async (_device, adapter, writes) => {
+            const writeUnacked = async (name: string, val: ioBroker.StateValue): Promise<void> => {
+                adapter.states.set(`${BASE_ID}.${name}`, { val, ack: false, ts: Date.now() } as ioBroker.State);
+                await write(adapter, name, val);
+            };
+            const stateOf = (name: string): ioBroker.State | undefined => adapter.states.get(`${BASE_ID}.${name}`);
+
+            await writeUnacked('speakerVolume', 'loud');
+            expect(stateOf('speakerVolume')).to.include({ val: 40, ack: true });
+            await writeUnacked('privacyLivestream', 'yes');
+            expect(stateOf('privacyLivestream')).to.include({ val: false, ack: true });
+            await writeUnacked('nightVision', 7);
+            expect(stateOf('nightVision')).to.include({ val: 2, ack: true });
+            await writeUnacked('ptzTilt', 'up');
+            expect(stateOf('ptzTilt')).to.include({ val: -5, ack: true });
+
+            // Zoom 0 is clamped to 1, which the camera already has, so it reports no change
+            await writeUnacked('ptzZoom', 0);
+            expect(writes.commands).to.deep.equal([{ name: 'mptzSetPosition', request: { zoom: 1 } }]);
+            expect(stateOf('ptzZoom')).to.include({ val: 1, ack: true });
+
+            // The volume the camera already has
+            await writeUnacked('speakerVolume', 40);
+            expect(stateOf('speakerVolume')).to.include({ val: 40, ack: true });
+
+            // A write the camera reports back stays as written until the report arrives
+            await writeUnacked('speakerVolume', 120);
+            expect(stateOf('speakerVolume')).to.include({ val: 120, ack: false });
+        });
+    }).timeout(20000);
+
+    it('moves at once when the adapter gives no timer', async () => {
+        await withCamera({ deviceType: CAMERA }, async (_device, adapter, writes) => {
+            adapter.timersStopped = true;
+            await write(adapter, 'ptzPan', 20);
+            expect(writes.commands).to.deep.equal([{ name: 'mptzSetPosition', request: { pan: 20 } }]);
         });
     }).timeout(20000);
 
@@ -801,6 +892,28 @@ describe('ioBrokerDeviceFabric for cameras', () => {
         });
     }).timeout(20000);
 
+    it('exposes the raw clusters of a camera without the camera cluster', async () => {
+        await withCameraPeer({ deviceType: CAMERA, avStream: false }, async (peer, adapter) => {
+            const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+            try {
+                await node.applyConfiguration(
+                    {
+                        nodeId: NodeId(NODE_ID),
+                        exposeMatterApplicationClusterData: false,
+                        exposeMatterSystemClusterData: false,
+                    },
+                    true,
+                );
+                const endpointDevice = [...adapter.objects.values()].find(
+                    ({ type, native }) => type === 'device' && native.endpointId === 1,
+                );
+                expect(endpointDevice?.native.exposeMatterApplicationClusterData).to.equal(true);
+            } finally {
+                await node.destroy();
+            }
+        });
+    }).timeout(20000);
+
     it('maps an intercom without the camera cluster on its endpoint as lacking it', async () => {
         await withCamera({ deviceType: INTERCOM, avStream: false }, async (device, adapter) => {
             expect(device.deviceTypeSupported).to.equal(false);
@@ -824,7 +937,9 @@ describe('ioBrokerDeviceFabric for cameras', () => {
     it('maps an intercom with the camera cluster on its endpoint as a camera', async () => {
         await withCamera({ deviceType: INTERCOM, snapshot: false }, async (device, adapter) => {
             expect(device.constructor.name).to.equal('CameraToIoBroker');
-            expect(adapter.statesBelow(BASE_ID)).to.not.include('URL');
+            const urlId = `${adapter.namespace}.${BASE_ID}.URL`;
+            const detected = await getIoBrokerDeviceStates(adapter as unknown as DetectionObjectProvider, urlId);
+            expect(detected?.type).to.equal('camera');
         });
     }).timeout(20000);
 

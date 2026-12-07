@@ -196,7 +196,8 @@ async function ioBrokerDeviceFabric(
                 DeviceType = CameraToIoBroker;
             } else {
                 DeviceType = UtilityOnlyToIoBroker;
-                // Without the camera cluster the raw clusters are the only access to the endpoint
+                // A video doorbell or floodlight camera has its camera on a child endpoint; any other camera type
+                // lacks it, so its raw clusters are exposed
                 isSupportedDeviceType = CAMERA_ON_CHILD_TYPES.has(primaryDeviceType.deviceType.id);
                 lacksRequiredCluster = !isSupportedDeviceType;
             }

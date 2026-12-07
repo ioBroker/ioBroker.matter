@@ -768,6 +768,15 @@ export abstract class GenericDevice extends EventEmitter {
         return this.#customStates.has(customPropertyName);
     }
 
+    /** Replaces the values an enum custom state lists, both in its object and for reading labels written to it. */
+    async updateCustomModes(customPropertyName: string, modes: { [key: string]: string }): Promise<void> {
+        const state = this.#customStates.get(customPropertyName);
+        if (!state) {
+            throw new Error(`Custom state ${customPropertyName} not found`);
+        }
+        await state.updateModes(modes);
+    }
+
     /** Get the value of a custom state */
     getCustomValue<T = any>(customPropertyName: string): T | undefined {
         const state = this.#customStates.get(customPropertyName);

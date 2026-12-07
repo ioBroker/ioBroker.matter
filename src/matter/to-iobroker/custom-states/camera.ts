@@ -202,9 +202,8 @@ export function cameraZoneStateName(zoneId: number): string {
 }
 
 /**
- * The custom states of a camera: the fixed ones and one motion state per zone that has a trigger, as only a trigger
- * makes the camera report motion in a zone. Zones and triggers are read once, when the mapping is created; a zone or
- * trigger added later appears once the node is mapped again.
+ * The custom states of a camera: the fixed ones and one motion state per zone the camera reports. Zones are read once,
+ * when the mapping is created; a zone added later appears once the node is mapped again.
  */
 export function cameraCustomStates(zones: readonly { zoneId: number; name?: string }[]): CustomStatesRecord {
     const states: CustomStatesRecord = { ...CameraCustomStates };
@@ -216,7 +215,7 @@ export function cameraCustomStates(zones: readonly { zoneId: number; name?: stri
             accessType: StateAccessType.Read,
             common: {
                 role: 'sensor.motion.zone',
-                desc: name ? `Motion in zone "${name}"` : `Motion in zone ${zoneId}`,
+                desc: `${name ? `Motion in zone "${name}"` : `Motion in zone ${zoneId}`}. The camera only reports it once a trigger is set up for the zone, e.g. in the app of the camera`,
             },
         };
     }

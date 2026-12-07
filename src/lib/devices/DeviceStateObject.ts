@@ -580,6 +580,7 @@ export class DeviceStateObject<T> extends EventEmitter {
         return value;
     }
 
+    /** Replaces the values the state lists; a value missing from `modes` is removed. */
     async updateModes(modes: { [key: string]: T }): Promise<void> {
         if (!this.object) {
             throw new Error(`Object not initialized`);
@@ -587,11 +588,12 @@ export class DeviceStateObject<T> extends EventEmitter {
         this.modes = modes;
         this.object.common.states = modes;
 
-        await this.adapter.extendObjectAsync(this.#id, {
-            common: {
-                states: modes,
-            },
-        });
+        // extendObject merges `states` deeply, which would keep the values that are gone
+        const stored = await this.adapter.getForeignObjectAsync(this.#id);
+        if (stored) {
+            stored.common.states = modes;
+            await this.adapter.setForeignObjectAsync(this.#id, stored);
+        }
         this.adapter.log.debug(
             `Updated modes: ${Object.entries(modes)
                 .map(([key, value]) => `(${key}) ${String(value)}`)

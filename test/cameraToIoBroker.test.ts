@@ -289,10 +289,6 @@ interface SnapshotCall {
     endpointId: number;
 }
 
-function isStatesRecord(value: unknown): value is Record<string, string> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** The mock adapter, plus file storage and the controller the snapshot state asks. */
 class CameraTestAdapter extends MockControllerAdapter {
     readonly files = new Map<string, Buffer>();
@@ -326,18 +322,6 @@ class CameraTestAdapter extends MockControllerAdapter {
         (this.log as { warn: (message: string) => void }).warn = (message: string): void => {
             this.warnings.push(message);
         };
-    }
-
-    /** js-controller merges `common.states` deeply, so a value missing from the new list stays. */
-    async extendObjectAsync(id: string, obj: Partial<ioBroker.Object>): Promise<void> {
-        const previous: unknown = (await this.getObjectAsync(id))?.common.states;
-        await super.extendObjectAsync(id, obj);
-        const merged = await this.getForeignObjectAsync(id);
-        const states: unknown = merged?.common.states;
-        if (merged && isStatesRecord(previous) && isStatesRecord(states)) {
-            merged.common.states = { ...previous, ...states };
-            await this.setForeignObjectAsync(id, merged);
-        }
     }
 
     setTimeout(callback: () => void, ms: number): NodeJS.Timeout | undefined {
@@ -817,6 +801,30 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
                 { name: 'mptzMoveToPreset', request: { presetId: 3 } },
                 { name: 'mptzMoveToPreset', request: { presetId: 3 } },
             ]);
+        });
+    }).timeout(20000);
+
+    it('drops presets the camera removed while the adapter was not running', async () => {
+        await withCameraPeer({ deviceType: CAMERA }, async (peer, adapter) => {
+            await adapter.extendObjectAsync(`${BASE_ID}.ptzPreset`, {
+                type: 'state',
+                common: {
+                    name: 'ptzPreset',
+                    type: 'number',
+                    role: 'level',
+                    read: true,
+                    write: true,
+                    states: { '1': 'Door', '2': 'Preset 2', '7': 'Removed' },
+                },
+                native: {},
+            });
+            const device = await mapCamera(peer, adapter);
+            try {
+                const common = adapter.objects.get(`${BASE_ID}.ptzPreset`)!.common as ioBroker.StateCommon;
+                expect(common.states).to.deep.equal({ '1': 'Door', '2': 'Preset 2' });
+            } finally {
+                await device.destroy();
+            }
         });
     }).timeout(20000);
 

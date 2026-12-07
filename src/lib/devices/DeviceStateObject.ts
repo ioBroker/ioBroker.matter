@@ -372,6 +372,13 @@ export class DeviceStateObject<T> extends EventEmitter {
             ...obj,
             common: { ...obj.common, name: undefined } as Partial<ioBroker.StateCommon>,
         });
+        if (
+            currentObject !== undefined &&
+            obj.common.states !== undefined &&
+            JSON.stringify(currentObject.common.states) !== JSON.stringify(obj.common.states)
+        ) {
+            await this.#replaceStoredStates(obj.common.states);
+        }
         return obj;
     }
 
@@ -580,24 +587,27 @@ export class DeviceStateObject<T> extends EventEmitter {
         return value;
     }
 
-    /** Replaces `common.states` whole, so removed values disappear; extendObject would merge them deeply. */
     async updateModes(modes: { [key: string]: T }): Promise<void> {
         if (!this.object) {
             throw new Error(`Object not initialized`);
         }
         this.modes = modes;
         this.object.common.states = modes;
-
-        const stored = await this.adapter.getForeignObjectAsync(this.#id);
-        if (stored) {
-            stored.common.states = modes;
-            await this.adapter.setForeignObjectAsync(this.#id, stored);
-        }
+        await this.#replaceStoredStates(modes);
         this.adapter.log.debug(
             `Updated modes: ${Object.entries(modes)
                 .map(([key, value]) => `(${key}) ${String(value)}`)
                 .join(',')} for ${this.#id}`,
         );
+    }
+
+    /** Replaces `common.states` whole, so removed values disappear; extendObject would merge them deeply. */
+    async #replaceStoredStates(states: ioBroker.Object['common']['states']): Promise<void> {
+        const stored = await this.adapter.getForeignObjectAsync(this.#id);
+        if (stored) {
+            stored.common.states = states;
+            await this.adapter.setForeignObjectAsync(this.#id, stored);
+        }
     }
 
     /** Convert the value from the unit of the state to the device unit ("toDefaultUnit"===true) or from the device unit */

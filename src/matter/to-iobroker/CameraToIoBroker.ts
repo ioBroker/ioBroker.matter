@@ -376,7 +376,8 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         if (features.mechanicalPresets) {
             this.#presetIds = (ptz.mptzPresets ?? []).map(({ presetId }) => presetId);
             this.enableCustomStateForAttribute('ptzPreset', {
-                common: { states: presetStates(ptz.mptzPresets) },
+                // Unknown presets keep the stored list until the first report, rather than emptying it
+                common: ptz.mptzPresets === undefined ? undefined : { states: presetStates(ptz.mptzPresets) },
                 changeHandler: value => this.#moveToPreset(value),
             });
             this.registerStateChangeHandlerForAttribute({

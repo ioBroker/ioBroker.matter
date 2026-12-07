@@ -5,6 +5,26 @@
 
 import { SubscribeManager } from '../../src/lib/SubscribeManager';
 
+/**
+ * js-controller's extendObject: nested objects merge key by key. An `undefined` value changes nothing, as it is lost
+ * on the way to the object database.
+ */
+function deepMerge(target: object, source: object): Record<string, unknown> {
+    const merged: Record<string, unknown> = { ...target };
+    for (const [key, value] of Object.entries(source)) {
+        const current = merged[key];
+        if (value === undefined) {
+            continue;
+        }
+        merged[key] = isPlainObject(value) && isPlainObject(current) ? deepMerge(current, value) : value;
+    }
+    return merged;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export class MockControllerAdapter {
     readonly namespace = 'matter.0';
     readonly objects = new Map<string, ioBroker.Object>();
@@ -55,12 +75,7 @@ export class MockControllerAdapter {
     async extendObjectAsync(id: string, obj: Partial<ioBroker.Object>): Promise<void> {
         const key = this.#shortId(id);
         const existing = this.objects.get(key);
-        const common = { ...(existing?.common ?? {}), ...(obj.common ?? {}) };
-        for (const [name, value] of Object.entries(common)) {
-            if (value === undefined) {
-                delete (common as Record<string, unknown>)[name];
-            }
-        }
+        const common = deepMerge(existing?.common ?? {}, obj.common ?? {});
         this.objects.set(key, {
             ...(existing ?? {}),
             ...obj,

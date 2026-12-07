@@ -81,14 +81,19 @@ export function identifyDeviceTypes(endpoint: Endpoint): {
 
 const mandatoryApplicationChildCache = new Map<string, boolean>();
 
-/**
- * Camera device types composed of further devices: the camera of a video doorbell or a floodlight, the doorbell
- * button, the light and the call button of an intercom each have a mapping of their own.
- */
-const COMPOSED_CAMERA_TYPES = new Set<number>([
-    Devices.IntercomDeviceDefinition.deviceType,
+/** Camera device types that have their camera on a child endpoint, so their own endpoint needs no camera cluster. */
+const CAMERA_ON_CHILD_TYPES = new Set<number>([
     Devices.VideoDoorbellDeviceDefinition.deviceType,
     Devices.FloodlightCameraDeviceDefinition.deviceType,
+]);
+
+/**
+ * Camera device types whose parts are devices of their own: the camera, the doorbell button and the light of a video
+ * doorbell or a floodlight camera, and the call button of an intercom.
+ */
+const CAMERA_TYPES_WITH_OWN_PARTS = new Set<number>([
+    ...CAMERA_ON_CHILD_TYPES,
+    Devices.IntercomDeviceDefinition.deviceType,
 ]);
 
 /**
@@ -137,7 +142,7 @@ export function childEndpointsAreOwnDevices(
     ) {
         return true;
     }
-    if (appTypes.some(({ deviceType }) => COMPOSED_CAMERA_TYPES.has(deviceType.id))) {
+    if (appTypes.some(({ deviceType }) => CAMERA_TYPES_WITH_OWN_PARTS.has(deviceType.id))) {
         return true;
     }
     // An endpoint owns its parts only where the device type model says a part has to be there; anything a vendor
@@ -190,9 +195,10 @@ async function ioBrokerDeviceFabric(
             if (endpoint.behaviors.has(CameraAvStreamManagementClient)) {
                 DeviceType = CameraToIoBroker;
             } else {
-                // A video doorbell or a floodlight camera has its camera on a child endpoint
                 DeviceType = UtilityOnlyToIoBroker;
-                lacksRequiredCluster = !COMPOSED_CAMERA_TYPES.has(primaryDeviceType.deviceType.id);
+                // Without the camera cluster the raw clusters are the only access to the endpoint
+                isSupportedDeviceType = CAMERA_ON_CHILD_TYPES.has(primaryDeviceType.deviceType.id);
+                lacksRequiredCluster = !isSupportedDeviceType;
             }
             break;
         case Devices.ColorTemperatureLightDeviceDefinition.deviceType:

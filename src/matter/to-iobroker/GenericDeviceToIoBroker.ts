@@ -352,7 +352,7 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
         endpointId: EndpointNumber;
         clusterId: ClusterId;
         eventName: string;
-        handler: (event: DecodedEventData<any>) => MaybePromise<void>;
+        handler: (event: DecodedEventData<unknown>) => MaybePromise<void>;
     }): void {
         const { endpointId, clusterId, eventName, handler } = data;
         if (this.#getClusterState(endpointId, clusterId) === undefined) {

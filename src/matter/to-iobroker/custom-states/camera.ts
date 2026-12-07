@@ -17,13 +17,19 @@ export const CameraCustomStates = {
         name: 'privacyLivestream',
         valueType: ValueType.Boolean,
         accessType: StateAccessType.ReadWrite,
-        common: { role: 'switch.camera.privacy', desc: 'Soft privacy mode for live streams: no live view while true' },
+        common: {
+            role: 'switch.camera.privacy',
+            desc: 'Soft privacy mode for the live view: no live view and no snapshots while true',
+        },
     },
     privacyRecording: {
         name: 'privacyRecording',
         valueType: ValueType.Boolean,
         accessType: StateAccessType.ReadWrite,
-        common: { role: 'switch.camera.privacy.recording', desc: 'Soft privacy mode for recordings and snapshots' },
+        common: {
+            role: 'switch.camera.privacy.recording',
+            desc: 'Soft privacy mode for recording and analysis: no video or audio for them while true',
+        },
     },
     privacyHard: {
         name: 'privacyHard',
@@ -31,7 +37,7 @@ export const CameraCustomStates = {
         accessType: StateAccessType.Read,
         common: {
             role: 'indicator.camera.privacy',
-            desc: 'The physical privacy switch or shutter of the camera is on',
+            desc: 'The physical privacy switch or shutter of the camera is on: all streams and snapshots are paused',
         },
     },
     nightVision: {
@@ -196,8 +202,9 @@ export function cameraZoneStateName(zoneId: number): string {
 }
 
 /**
- * The custom states of a camera: the fixed ones and one motion state per zone the camera reports. Zones are read once,
- * when the mapping is created; a zone added later appears once the node is mapped again.
+ * The custom states of a camera: the fixed ones and one motion state per zone that has a trigger, as only a trigger
+ * makes the camera report motion in a zone. Zones and triggers are read once, when the mapping is created; a zone or
+ * trigger added later appears once the node is mapped again.
  */
 export function cameraCustomStates(zones: readonly { zoneId: number; name?: string }[]): CustomStatesRecord {
     const states: CustomStatesRecord = { ...CameraCustomStates };

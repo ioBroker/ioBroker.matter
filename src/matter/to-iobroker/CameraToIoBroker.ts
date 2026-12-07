@@ -1,5 +1,5 @@
 import ChannelDetector from '@iobroker/type-detector';
-import type { ClientNode, Endpoint } from '@matter/main';
+import { createPromise, NodeConnectionState, ObserverGroup, type ClientNode, type Endpoint } from '@matter/main';
 import {
     CameraAvSettingsUserLevelManagementClient,
     CameraAvStreamManagementClient,
@@ -14,29 +14,27 @@ import {
     Switch,
     ZoneManagement,
 } from '@matter/main/clusters';
+import { Status, StatusResponseError } from '@matter/main/types';
 import { Camera } from '../../lib/devices/Camera';
 import { PropertyType } from '../../lib/devices/DeviceStateObject';
 import type { DetectedDevice, DeviceOptions } from '../../lib/devices/GenericDevice';
 import type { MatterAdapter } from '../../main';
-import {
-    cameraCustomStates,
-    cameraZoneStateName,
-    type CustomStateCommon,
-    type CustomStatesRecord,
-} from './custom-states';
+import { cameraCustomStates, cameraZoneStateName, type CustomStatesRecord } from './custom-states';
 import { GenericDeviceToIoBroker } from './GenericDeviceToIoBroker';
+
+type StreamAttribute = keyof CameraAvStreamManagement.Attributes;
 
 /** A writable or read-only attribute of the AV Stream Management cluster and the custom state that shows it. */
 interface StreamSetting {
     state: string;
-    attribute: string;
+    attribute: StreamAttribute;
     kind: 'boolean' | 'number';
     readOnly?: true;
     /** The attributes that hold the minimum and maximum of a level. */
-    range?: [string, string];
+    range?: readonly [StreamAttribute, StreamAttribute];
 }
 
-const STREAM_SETTINGS: StreamSetting[] = [
+const STREAM_SETTINGS: readonly StreamSetting[] = [
     { state: 'privacyLivestream', attribute: 'softLivestreamPrivacyModeEnabled', kind: 'boolean' },
     { state: 'privacyRecording', attribute: 'softRecordingPrivacyModeEnabled', kind: 'boolean' },
     { state: 'privacyHard', attribute: 'hardPrivacyModeOn', kind: 'boolean', readOnly: true },
@@ -68,27 +66,100 @@ const STREAM_SETTINGS: StreamSetting[] = [
     { state: 'frameRate', attribute: 'currentFrameRate', kind: 'number', readOnly: true },
 ];
 
+type PtzAttribute = keyof CameraAvSettingsUserLevelManagement.Attributes;
+type PtzField = keyof CameraAvSettingsUserLevelManagement.Mptz;
+
 /** The axes of a mechanical pan-tilt-zoom camera, all reported in the one `MptzPosition` attribute. */
 const PTZ_AXES = [
-    { state: 'ptzPan', feature: 'mechanicalPan', field: 'pan', range: ['panMin', 'panMax'] },
-    { state: 'ptzTilt', feature: 'mechanicalTilt', field: 'tilt', range: ['tiltMin', 'tiltMax'] },
-    { state: 'ptzZoom', feature: 'mechanicalZoom', field: 'zoom', range: [undefined, 'zoomMax'] },
-] as const;
+    { state: 'ptzPan', feature: 'mechanicalPan', field: 'pan', min: 'panMin', max: 'panMax' },
+    { state: 'ptzTilt', feature: 'mechanicalTilt', field: 'tilt', min: 'tiltMin', max: 'tiltMax' },
+    { state: 'ptzZoom', feature: 'mechanicalZoom', field: 'zoom', min: undefined, max: 'zoomMax' },
+] as const satisfies readonly {
+    state: string;
+    feature: Uncapitalize<CameraAvSettingsUserLevelManagement.Features>;
+    field: PtzField;
+    min: PtzAttribute | undefined;
+    max: PtzAttribute;
+}[];
+
+/** The lowest zoom; the spec gives no attribute for it. */
+const PTZ_ZOOM_MIN = 1;
+
+/** Writes to several axes within this time go to the camera as one move, as it refuses a move while it moves. */
+const PTZ_COLLECT_MS = 100;
+
+interface Limits {
+    min?: number;
+    max?: number;
+    /** The only values an enumeration accepts. */
+    values?: number[];
+}
 
 interface MotionZone {
     zoneId: number;
     name?: string;
 }
 
-/** The zones of a camera that report motion: privacy and focus zones never trigger. */
+/**
+ * The zones of a camera that report motion: privacy and focus zones never trigger, and a zone without a trigger
+ * generates no events.
+ */
 function motionZonesOf(endpoint: Endpoint): MotionZone[] {
-    const zones = (endpoint.maybeStateOf(ZoneManagementClient)?.zones ?? []) as ZoneManagement.ZoneInformation[];
-    return zones
+    const zoneManagement = endpoint.maybeStateOf(ZoneManagementClient);
+    const triggered = new Set((zoneManagement?.triggers ?? []).map(({ zoneId }) => zoneId));
+    return (zoneManagement?.zones ?? [])
         .filter(
-            ({ twoDCartesianZone }) =>
-                twoDCartesianZone === undefined || twoDCartesianZone.use === ZoneManagement.ZoneUse.Motion,
+            ({ zoneId, twoDCartesianZone }) =>
+                triggered.has(zoneId) &&
+                (twoDCartesianZone === undefined || twoDCartesianZone.use === ZoneManagement.ZoneUse.Motion),
         )
         .map(({ zoneId, twoDCartesianZone }) => ({ zoneId, name: twoDCartesianZone?.name }));
+}
+
+function zoneOf(data: unknown): number | undefined {
+    if (typeof data !== 'object' || data === null || !('zone' in data)) {
+        return undefined;
+    }
+    return typeof data.zone === 'number' ? data.zone : undefined;
+}
+
+/** A state value as a boolean: true, false, 1, 0 and their strings; anything else is no valid value. */
+function booleanOf(value: unknown): boolean | undefined {
+    switch (value) {
+        case true:
+        case 1:
+        case 'true':
+        case '1':
+            return true;
+        case false:
+        case 0:
+        case 'false':
+        case '0':
+            return false;
+        default:
+            return undefined;
+    }
+}
+
+/** A state value as an integer within the limits; undefined for no number or a value an enumeration lacks. */
+function integerOf(value: unknown, { min, max, values }: Limits): number | undefined {
+    const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+    if (!Number.isFinite(number)) {
+        return undefined;
+    }
+    const integer = Math.round(number);
+    if (values !== undefined) {
+        return values.includes(integer) ? integer : undefined;
+    }
+    return Math.min(max ?? integer, Math.max(min ?? integer, integer));
+}
+
+function numberOrUndefined(value: unknown): number | undefined {
+    return typeof value === 'number' ? value : undefined;
+}
+
+function errorText(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
 }
 
 /** js-controller only stores files below an object of type `meta`. */
@@ -108,15 +179,25 @@ async function ensureFileStorage(adapter: MatterAdapter): Promise<void> {
 }
 
 /**
- * A Matter 1.5 camera endpoint (Camera, Snapshot Camera, Intercom, Audio Doorbell): the settings of the camera, its
- * pan-tilt-zoom, motion in its zones, the doorbell button, and snapshots stored as a file whose URL is the URL state.
+ * A Matter 1.5 camera endpoint: a Camera, Snapshot Camera, Intercom or Audio Doorbell, and the camera child endpoint
+ * of a Video Doorbell or a Floodlight Camera. It shows the settings of the camera, its pan-tilt-zoom, motion in its
+ * zones and the button of an audio doorbell. A camera with snapshots gets a snapshot button that stores the picture as
+ * a file whose URL is the URL state.
+ *
+ * Zone motion starts false and is reset when the node goes offline, as zones report only changes. A zone that stays
+ * triggered across a reconnect therefore reads false until its next ZoneTriggered event.
  */
 export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord> {
     readonly #ioBrokerDevice: Camera;
     readonly #adapter: MatterAdapter;
     readonly #zones: MotionZone[];
     readonly #triggeredZones = new Set<number>();
+    readonly #observers = new ObserverGroup();
     #motionFromOccupancy = false;
+    #presetIds = new Array<number>();
+    #destroyed = false;
+    #pendingPtz: CameraAvSettingsUserLevelManagement.Mptz = {};
+    #ptzMove?: { timer: ioBroker.Timeout | null | undefined; done: Promise<void>; resolve: () => void };
 
     constructor(
         node: ClientNode,
@@ -128,6 +209,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         defaultConnectionStateId: string,
         defaultName: string,
     ) {
+        const zones = motionZonesOf(endpoint);
         super(
             adapter,
             node,
@@ -137,10 +219,10 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
             deviceTypeName,
             defaultConnectionStateId,
             defaultName,
-            cameraCustomStates(motionZonesOf(endpoint)),
+            cameraCustomStates(zones),
         );
         this.#adapter = adapter;
-        this.#zones = motionZonesOf(endpoint);
+        this.#zones = zones;
 
         this.#ioBrokerDevice = new Camera(
             { ...ChannelDetector.getPatterns().camera, isIoBrokerDevice: false } as DetectedDevice,
@@ -151,43 +233,54 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     }
 
     protected enableDeviceTypeStates(): DeviceOptions {
-        // The URL of the last snapshot; set when one is taken
-        this.enableDeviceTypeStateForAttribute(PropertyType.Url);
         this.#enableStreamSettingStates();
         this.#enablePtzStates();
         this.#enableMotionStates();
         this.#enableDoorbellState();
-        this.#enableSnapshotState();
+        this.#enableSnapshotStates();
         return super.enableDeviceTypeStates();
     }
 
+    /** The limits of a number state: those the camera reports, else those of the state definition. */
+    #limitsOf(state: string, deviceMin: unknown, deviceMax: unknown): Limits {
+        const common = this.customStateDefinitions[state]?.common;
+        const states = common?.states;
+        if (states !== undefined && typeof states === 'object' && !Array.isArray(states)) {
+            return { values: Object.keys(states).map(Number) };
+        }
+        return {
+            min: numberOrUndefined(deviceMin) ?? common?.min,
+            max: numberOrUndefined(deviceMax) ?? common?.max,
+        };
+    }
+
     #enableStreamSettingStates(): void {
-        const settings = this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient) as
-            Record<string, unknown> | undefined;
+        const settings = this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient);
         if (settings === undefined) {
             return;
         }
         const endpointId = this.appEndpoint.number;
         const clusterId = CameraAvStreamManagement.Cluster.id;
         for (const { state, attribute, kind, readOnly, range } of STREAM_SETTINGS) {
-            let common: CustomStateCommon | undefined;
-            if (range !== undefined) {
-                const [min, max] = range.map(name => settings[name]);
-                common = {
-                    min: typeof min === 'number' ? min : undefined,
-                    max: typeof max === 'number' ? max : undefined,
-                };
-            }
+            const [deviceMin, deviceMax] = range?.map(name => settings[name]) ?? [];
+            const limits = this.#limitsOf(state, deviceMin, deviceMax);
             this.enableCustomStateForAttribute(state, {
                 endpointId,
                 clusterId,
                 attributeName: attribute,
-                common,
+                common: range === undefined ? undefined : { min: limits.min, max: limits.max },
                 changeHandler: readOnly
                     ? undefined
                     : async value => {
+                          const converted = kind === 'boolean' ? booleanOf(value) : integerOf(value, limits);
+                          if (converted === undefined) {
+                              this.#adapter.log.warn(
+                                  `${this.name}: ${JSON.stringify(value)} is no valid value for ${state}`,
+                              );
+                              return;
+                          }
                           await this.appEndpoint.setStateOf(CameraAvStreamManagementClient, {
-                              [attribute]: kind === 'boolean' ? !!value : Number(value),
+                              [attribute]: converted,
                           });
                       },
             });
@@ -195,10 +288,8 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     }
 
     #enablePtzStates(): void {
-        const ptz = this.appEndpoint.maybeStateOf(CameraAvSettingsUserLevelManagementClient) as
-            Record<string, any> | undefined;
-        const features = this.appEndpoint.behaviors.typeFor(CameraAvSettingsUserLevelManagementClient)?.features as
-            Record<string, boolean> | undefined;
+        const ptz = this.appEndpoint.maybeStateOf(CameraAvSettingsUserLevelManagementClient);
+        const features = this.appEndpoint.behaviors.typeFor(CameraAvSettingsUserLevelManagementClient)?.features;
         if (ptz === undefined || features === undefined) {
             return;
         }
@@ -206,21 +297,24 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         const clusterId = CameraAvSettingsUserLevelManagement.Cluster.id;
 
         const axes = PTZ_AXES.filter(({ feature }) => features[feature]);
-        for (const { state, field, range } of axes) {
-            const [min, max] = range.map(name => (name === undefined ? 1 : ptz[name]));
+        for (const { state, field, min, max } of axes) {
+            const limits = {
+                min: min === undefined ? PTZ_ZOOM_MIN : numberOrUndefined(ptz[min]),
+                max: numberOrUndefined(ptz[max]),
+            };
             this.enableCustomStateForAttribute(state, {
                 endpointId,
                 clusterId,
                 attributeName: 'mptzPosition',
                 convertValue: (position?: CameraAvSettingsUserLevelManagement.Mptz) => position?.[field],
-                common: {
-                    min: typeof min === 'number' ? min : undefined,
-                    max: typeof max === 'number' ? max : undefined,
-                },
-                changeHandler: async value => {
-                    await this.appEndpoint
-                        .commandsOf(CameraAvSettingsUserLevelManagementClient)
-                        .mptzSetPosition({ [field]: Number(value) });
+                common: limits,
+                changeHandler: value => {
+                    const converted = integerOf(value, limits);
+                    if (converted === undefined) {
+                        this.#adapter.log.warn(`${this.name}: ${JSON.stringify(value)} is no valid value for ${state}`);
+                        return;
+                    }
+                    return this.#movePtz(field, converted);
                 },
             });
         }
@@ -245,21 +339,79 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
             });
         }
 
-        const presets = (ptz.mptzPresets ?? []) as CameraAvSettingsUserLevelManagement.MptzPreset[];
-        if (features.mechanicalPresets && presets.length > 0) {
+        if (features.mechanicalPresets) {
+            this.#presetIds = (ptz.mptzPresets ?? []).map(({ presetId }) => presetId);
             this.enableCustomStateForAttribute('ptzPreset', {
-                common: {
-                    states: Object.fromEntries(
-                        presets.map(({ presetId, name }) => [presetId.toString(), name || `Preset ${presetId}`]),
-                    ),
-                },
-                changeHandler: async value => {
-                    await this.appEndpoint
-                        .commandsOf(CameraAvSettingsUserLevelManagementClient)
-                        .mptzMoveToPreset({ presetId: Number(value) });
-                },
+                common: { states: presetStates(ptz.mptzPresets) },
+                changeHandler: value => this.#moveToPreset(value),
+            });
+            this.registerStateChangeHandlerForAttribute({
+                endpointId,
+                clusterId,
+                attributeName: 'mptzPresets',
+                matterValueChanged: (presets?: CameraAvSettingsUserLevelManagement.MptzPreset[]) =>
+                    this.#updatePresetStates(presets),
             });
         }
+    }
+
+    /** Collects the axes written within {@link PTZ_COLLECT_MS} and resolves once the camera answered the move. */
+    #movePtz(field: PtzField, value: number): Promise<void> {
+        if (this.#destroyed) {
+            return Promise.resolve();
+        }
+        this.#pendingPtz[field] = value;
+        if (this.#ptzMove === undefined) {
+            const { promise: done, resolver: resolve } = createPromise<void>();
+            const timer = this.#adapter.setTimeout(() => {
+                this.#ptzMove = undefined;
+                const position = this.#pendingPtz;
+                this.#pendingPtz = {};
+                // Never rejects: a refused move is logged
+                void this.#sendPtzPosition(position).finally(resolve);
+            }, PTZ_COLLECT_MS);
+            this.#ptzMove = { timer, done, resolve };
+        }
+        return this.#ptzMove.done;
+    }
+
+    async #sendPtzPosition(position: CameraAvSettingsUserLevelManagement.Mptz): Promise<void> {
+        try {
+            await this.appEndpoint.commandsOf(CameraAvSettingsUserLevelManagementClient).mptzSetPosition(position);
+        } catch (error) {
+            this.#warnPtzFailure(`move to ${JSON.stringify(position)}`, error);
+        }
+    }
+
+    async #moveToPreset(value: unknown): Promise<void> {
+        const presetId = integerOf(value, { values: this.#presetIds });
+        if (presetId === undefined) {
+            this.#adapter.log.warn(`${this.name}: the camera has no preset ${JSON.stringify(value)}`);
+            return;
+        }
+        try {
+            await this.appEndpoint.commandsOf(CameraAvSettingsUserLevelManagementClient).mptzMoveToPreset({ presetId });
+        } catch (error) {
+            this.#warnPtzFailure(`move to preset ${presetId}`, error);
+        }
+    }
+
+    #warnPtzFailure(what: string, error: unknown): void {
+        const reason =
+            StatusResponseError.of(error)?.code === Status.Busy
+                ? 'it is still moving, try again once ptzMoving is false'
+                : errorText(error);
+        this.#adapter.log.warn(`${this.name}: the camera refused to ${what}: ${reason}`);
+    }
+
+    async #updatePresetStates(presets?: CameraAvSettingsUserLevelManagement.MptzPreset[]): Promise<void> {
+        this.#presetIds = (presets ?? []).map(({ presetId }) => presetId);
+        if (!this.#ioBrokerDevice.hasCustomState('ptzPreset')) {
+            return;
+        }
+        await this.#adapter.extendObjectAsync(`${this.baseId}.ptzPreset`, {
+            common: { states: presetStates(presets) },
+        });
     }
 
     #enableMotionStates(): void {
@@ -276,7 +428,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         if (!this.appEndpoint.behaviors.has(ZoneManagementClient)) {
             return;
         }
-        if (!this.#motionFromOccupancy) {
+        if (!this.#motionFromOccupancy && this.#zones.length > 0) {
             this.enableCustomStateForAttribute('motion', {});
         }
         for (const { zoneId } of this.#zones) {
@@ -287,23 +439,46 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
             endpointId,
             clusterId,
             eventName: 'zoneTriggered',
-            handler: event => this.#zoneChanged((event.data as ZoneManagement.ZoneTriggeredEvent).zone, true),
+            handler: event => this.#zoneChanged(zoneOf(event.data), true),
         });
         this.registerHandlerForEvent({
             endpointId,
             clusterId,
             eventName: 'zoneStopped',
-            handler: event => this.#zoneChanged((event.data as ZoneManagement.ZoneStoppedEvent).zone, false),
+            handler: event => this.#zoneChanged(zoneOf(event.data), false),
+        });
+        // A zoneStopped missed while offline would leave the zone triggered
+        this.#observers.on(this.node.lifecycle.connectionStateChanged, state => {
+            if (state !== NodeConnectionState.Connected) {
+                this.#clearZones().catch(error =>
+                    this.#adapter.log.warn(`${this.name}: cannot reset the motion states: ${errorText(error)}`),
+                );
+            }
         });
     }
 
-    async #zoneChanged(zoneId: number, triggered: boolean): Promise<void> {
+    async #zoneChanged(zoneId: number | undefined, triggered: boolean): Promise<void> {
+        if (zoneId === undefined) {
+            return;
+        }
         if (triggered) {
             this.#triggeredZones.add(zoneId);
         } else {
             this.#triggeredZones.delete(zoneId);
         }
         await this.#updateCustomValue(cameraZoneStateName(zoneId), triggered);
+        await this.#updateZoneMotion();
+    }
+
+    async #clearZones(): Promise<void> {
+        this.#triggeredZones.clear();
+        for (const { zoneId } of this.#zones) {
+            await this.#updateCustomValue(cameraZoneStateName(zoneId), false);
+        }
+        await this.#updateZoneMotion();
+    }
+
+    async #updateZoneMotion(): Promise<void> {
         if (!this.#motionFromOccupancy) {
             await this.#updateCustomValue('motion', this.#triggeredZones.size > 0);
         }
@@ -323,16 +498,19 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         });
     }
 
-    #enableSnapshotState(): void {
+    /** An Audio Doorbell and an Intercom have no snapshots, so nothing would ever set their URL. */
+    #enableSnapshotStates(): void {
         if (!this.appEndpoint.behaviors.typeFor(CameraAvStreamManagementClient)?.features.snapshot) {
             return;
         }
+        this.enableDeviceTypeStateForAttribute(PropertyType.Url);
         this.enableCustomStateForAttribute('snapshot', { changeHandler: () => this.takeSnapshot() });
     }
 
     /**
-     * Takes a snapshot, stores it as `cameras/<node>-<endpoint>.jpg` in the files of the adapter instance and sets the
-     * URL state to it. The URL carries the time of the snapshot, so that an image widget loads the new picture.
+     * Takes a snapshot, stores it as `cameras/<node>-<endpoint>.jpg` or `.heic`, as the camera encodes it, in the files
+     * of the adapter instance and sets the URL state to it. The file of the other format is deleted, so only the last
+     * snapshot remains. The URL carries the time of the snapshot, so that an image widget loads the new picture.
      */
     async takeSnapshot(): Promise<void> {
         const nodeId = this.node.state.commissioning.peerAddress?.nodeId;
@@ -342,13 +520,25 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
                 throw new Error('the controller is not running');
             }
             const snapshot = await controller.captureCameraSnapshot(nodeId, this.appEndpoint.number);
-            const extension = snapshot.imageCodec === CameraAvStreamManagement.ImageCodec.Heic ? 'heic' : 'jpg';
-            const fileName = `cameras/${nodeId}-${this.appEndpoint.number}.${extension}`;
+            const isHeic = snapshot.imageCodec === CameraAvStreamManagement.ImageCodec.Heic;
+            const baseName = `cameras/${nodeId}-${this.appEndpoint.number}`;
+            const fileName = `${baseName}.${isHeic ? 'heic' : 'jpg'}`;
             await ensureFileStorage(this.#adapter);
             await this.#adapter.writeFileAsync(this.#adapter.namespace, fileName, Buffer.from(snapshot.data));
             await this.#ioBrokerDevice.updateUrl(`/${this.#adapter.namespace}/${fileName}?ts=${Date.now()}`);
+            await this.#deleteFile(`${baseName}.${isHeic ? 'jpg' : 'heic'}`);
         } catch (error) {
-            this.#adapter.log.warn(`Cannot take a snapshot of ${this.name}: ${(error as Error).message ?? error}`);
+            this.#adapter.log.warn(`Cannot take a snapshot of ${this.name}: ${errorText(error)}`);
+        }
+    }
+
+    async #deleteFile(fileName: string): Promise<void> {
+        try {
+            if (await this.#adapter.fileExistsAsync(this.#adapter.namespace, fileName)) {
+                await this.#adapter.delFileAsync(this.#adapter.namespace, fileName);
+            }
+        } catch (error) {
+            this.#adapter.log.debug(`Cannot delete the old snapshot ${fileName} of ${this.name}: ${errorText(error)}`);
         }
     }
 
@@ -364,12 +554,28 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         for (const { zoneId } of this.#zones) {
             await this.#updateCustomValue(cameraZoneStateName(zoneId), this.#triggeredZones.has(zoneId));
         }
-        if (!this.#motionFromOccupancy) {
-            await this.#updateCustomValue('motion', this.#triggeredZones.size > 0);
+        await this.#updateZoneMotion();
+    }
+
+    override async destroy(options?: { keepConnectionState?: boolean }): Promise<void> {
+        this.#destroyed = true;
+        this.#observers.close();
+        const move = this.#ptzMove;
+        if (move !== undefined) {
+            this.#adapter.clearTimeout(move.timer);
+            this.#ptzMove = undefined;
+            move.resolve();
         }
+        await super.destroy(options);
     }
 
     get ioBrokerDevice(): Camera {
         return this.#ioBrokerDevice;
     }
+}
+
+function presetStates(presets?: readonly CameraAvSettingsUserLevelManagement.MptzPreset[]): Record<string, string> {
+    return Object.fromEntries(
+        (presets ?? []).map(({ presetId, name }) => [presetId.toString(), name || `Preset ${presetId}`]),
+    );
 }

@@ -7,6 +7,7 @@ import {
     EventId,
     EventNumber,
     MockStorageService,
+    NodeConnectionState,
     ServerNode,
     StorageService,
     type Endpoint,
@@ -14,6 +15,7 @@ import {
     type SupportedStorageTypes,
 } from '@matter/main';
 import { FabricAuthority } from '@matter/main/protocol';
+import { Status, StatusResponseError } from '@matter/main/types';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
 import { MockControllerAdapter } from './helpers/mockControllerAdapter';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
@@ -37,6 +39,7 @@ const CAMERA_AV_STREAM_MANAGEMENT = 0x551;
 const CAMERA_AV_SETTINGS = 0x552;
 const ZONE_MANAGEMENT = 0x550;
 const SWITCH = 0x3b;
+const OCCUPANCY_SENSING = 0x406;
 
 function descriptor(deviceType: number, serverList: number[]): Record<string, SupportedStorageTypes> {
     return {
@@ -70,11 +73,24 @@ function cluster(
     };
 }
 
-function seedCamera(
-    store: Store,
-    fabricIndex: number,
-    options: { deviceType: number; doorbellButton?: boolean },
-): void {
+interface CameraOptions {
+    deviceType: number;
+    /** The Switch cluster on the camera endpoint, as an audio doorbell has it. */
+    doorbellButton?: boolean;
+    /** Without it, the endpoint has none of the camera clusters. Default true. */
+    avStream?: boolean;
+    /** The AV Settings and Zone Management clusters. Default true. */
+    ptzAndZones?: boolean;
+    occupancy?: boolean;
+    /** The Snapshot feature. Default true. */
+    snapshot?: boolean;
+    /** Triggers for the zones. Default true. */
+    zoneTriggers?: boolean;
+}
+
+function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): void {
+    const avStream = options.avStream ?? true;
+    const ptzAndZones = avStream && (options.ptzAndZones ?? true);
     const root = 'nodes.peer1.endpoints.0';
     store[`${root}.commissioning`] = {
         peerAddress: { fabricIndex, nodeId: NODE_ID },
@@ -101,11 +117,43 @@ function seedCamera(
     };
 
     const ep = 'nodes.peer1.endpoints.1';
-    const serverList = [29, CAMERA_AV_STREAM_MANAGEMENT, CAMERA_AV_SETTINGS, ZONE_MANAGEMENT];
+    const serverList = [29];
+    if (avStream) {
+        serverList.push(CAMERA_AV_STREAM_MANAGEMENT);
+    }
+    if (ptzAndZones) {
+        serverList.push(CAMERA_AV_SETTINGS, ZONE_MANAGEMENT);
+    }
     if (options.doorbellButton) {
         serverList.push(SWITCH);
     }
+    if (options.occupancy) {
+        serverList.push(OCCUPANCY_SENSING);
+    }
     store[`${ep}.29`] = descriptor(options.deviceType, serverList);
+    if (options.occupancy) {
+        store[`${ep}.${OCCUPANCY_SENSING}`] = cluster(
+            {
+                '0': { occupied: true }, // Occupancy
+                '1': 3, // OccupancySensorType: PhysicalContact
+                '2': { pir: false, ultrasonic: false, physicalContact: true }, // OccupancySensorTypeBitmap
+            },
+            {
+                other: false,
+                passiveInfrared: false,
+                ultrasonic: false,
+                physicalContact: true,
+                activeInfrared: false,
+                radar: false,
+                rfSensing: false,
+                vision: false,
+            },
+        );
+    }
+    if (!avStream) {
+        seedSwitch(store, ep, options.doorbellButton);
+        return;
+    }
     store[`${ep}.${CAMERA_AV_STREAM_MANAGEMENT}`] = cluster(
         {
             '6': 4194304, // MaxContentBufferSize
@@ -127,7 +175,7 @@ function seedCamera(
         {
             audio: false,
             video: false,
-            snapshot: true,
+            snapshot: options.snapshot ?? true,
             privacy: true,
             speaker: true,
             imageControl: false,
@@ -139,6 +187,13 @@ function seedCamera(
         },
         [5, 9, 11],
     );
+    if (ptzAndZones) {
+        seedPtzAndZones(store, ep, options.zoneTriggers ?? true);
+    }
+    seedSwitch(store, ep, options.doorbellButton);
+}
+
+function seedPtzAndZones(store: Store, ep: string, zoneTriggers: boolean): void {
     store[`${ep}.${CAMERA_AV_SETTINGS}`] = cluster(
         {
             '0': { pan: 10, tilt: -5, zoom: 1 }, // MptzPosition
@@ -180,13 +235,29 @@ function seedCamera(
                     twoDCartesianZone: { name: 'Neighbour', use: 1, vertices: [] },
                 },
                 { zoneId: 3, zoneType: 0, zoneSource: 0 },
+                {
+                    zoneId: 4,
+                    zoneType: 0,
+                    zoneSource: 1,
+                    twoDCartesianZone: { name: 'Street', use: 0, vertices: [] },
+                },
             ],
-            '3': [], // Triggers
+            // Triggers: zone 4 has none, so it never reports motion
+            '3': (zoneTriggers ? [1, 2, 3] : []).map(zoneId => ({
+                zoneId,
+                initialDuration: 10,
+                augmentationDuration: 5,
+                maxDuration: 60,
+                blindDuration: 10,
+            })),
             '4': 5, // SensitivityMax
         },
-        { twoDimensionalCartesianZone: true, perZoneSensitivity: true, userDefined: false, focusZones: false },
+        { twoDimensionalCartesianZone: true, perZoneSensitivity: false, userDefined: false, focusZones: false },
     );
-    if (options.doorbellButton) {
+}
+
+function seedSwitch(store: Store, ep: string, doorbellButton?: boolean): void {
+    if (doorbellButton) {
         store[`${ep}.${SWITCH}`] = {
             '0': 1, // NumberOfPositions
             '1': 0, // CurrentPosition
@@ -228,6 +299,7 @@ class CameraTestAdapter extends MockControllerAdapter {
     readonly snapshotCalls = new Array<SnapshotCall>();
     readonly warnings = new Array<string>();
     snapshotFailure?: Error;
+    snapshotCodec = 0;
     controllerNode?: {
         captureCameraSnapshot: (nodeId: bigint, endpointId: number) => Promise<unknown>;
     } = {
@@ -238,7 +310,7 @@ class CameraTestAdapter extends MockControllerAdapter {
             }
             return {
                 data: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
-                imageCodec: 0,
+                imageCodec: this.snapshotCodec,
                 resolution: { width: 640, height: 480 },
                 degraded: false,
                 snapshotStreamId: 1,
@@ -265,11 +337,23 @@ class CameraTestAdapter extends MockControllerAdapter {
         }
         this.files.set(`${namespace}/${name}`, data);
     }
+
+    async fileExistsAsync(namespace: string, name: string): Promise<boolean> {
+        return this.files.has(`${namespace}/${name}`);
+    }
+
+    async delFileAsync(namespace: string, name: string): Promise<void> {
+        if (!this.files.delete(`${namespace}/${name}`)) {
+            throw new Error('Not exists');
+        }
+    }
 }
 
 interface CameraWrites {
     attributes: Record<string, unknown>[];
     commands: { name: string; request: unknown }[];
+    /** The status the camera answers commands with; success when unset. */
+    commandStatus?: Status;
 }
 
 /** Catches what the mapping sends to the camera, which is offline in these tests. */
@@ -290,6 +374,9 @@ function catchCameraWrites(endpoint: Endpoint): CameraWrites {
                     (_target, name: string) =>
                     async (request: unknown): Promise<void> => {
                         writes.commands.push({ name, request });
+                        if (writes.commandStatus !== undefined) {
+                            throw new StatusResponseError('refused', writes.commandStatus);
+                        }
                     },
             },
         );
@@ -297,7 +384,7 @@ function catchCameraWrites(endpoint: Endpoint): CameraWrites {
 }
 
 async function withCamera(
-    options: { deviceType: number; doorbellButton?: boolean },
+    options: CameraOptions,
     action: (device: GenericDeviceToIoBroker, adapter: CameraTestAdapter, writes: CameraWrites) => Promise<void>,
 ): Promise<void> {
     const environment = await createMatterTestEnvironment('camera-to-iobroker');
@@ -344,6 +431,16 @@ async function withCamera(
 
 const CAMERA = 0x142;
 const AUDIO_DOORBELL = 0x141;
+const INTERCOM = 0x140;
+const VIDEO_DOORBELL = 0x143;
+const FLOODLIGHT_CAMERA = 0x144;
+const SNAPSHOT_CAMERA = 0x145;
+const DOORBELL = 0x148;
+
+const LACKS_CLUSTER = 'lacks a cluster it requires';
+
+/** Lets the work an observer started without awaiting it finish. */
+const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20));
 
 const report = (
     device: GenericDeviceToIoBroker,
@@ -414,9 +511,12 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
                 'snapshot',
             ]);
             // The camera has no attribute, feature or cluster for these
-            expect(states).to.not.include.members(['hdr', 'microphoneMuted', 'imageRotation', 'doorbell']);
-            // A privacy zone never reports motion
+            expect(
+                states.filter(name => ['hdr', 'microphoneMuted', 'imageRotation', 'doorbell'].includes(name)),
+            ).to.deep.equal([]);
+            // A privacy zone never reports motion, and a zone without a trigger neither
             expect(states).to.not.include('zone2');
+            expect(states).to.not.include('zone4');
 
             expect(adapter.valueOf(BASE_ID, 'privacyLivestream')).to.equal(false);
             expect(adapter.valueOf(BASE_ID, 'nightVision')).to.equal(2);
@@ -545,12 +645,199 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
     }).timeout(20000);
 
     it('shows a press of the button of an audio doorbell', async () => {
-        await withCamera({ deviceType: AUDIO_DOORBELL, doorbellButton: true }, async (device, adapter) => {
-            expect(device.constructor.name).to.equal('CameraToIoBroker');
-            expect(adapter.statesBelow(BASE_ID)).to.include('doorbell');
+        await withCamera(
+            { deviceType: AUDIO_DOORBELL, doorbellButton: true, snapshot: false },
+            async (device, adapter) => {
+                expect(device.constructor.name).to.equal('CameraToIoBroker');
+                expect(adapter.statesBelow(BASE_ID)).to.include('doorbell');
+                // Without snapshots nothing would ever set the URL
+                expect(adapter.statesBelow(BASE_ID)).to.not.include('URL');
+                expect(adapter.statesBelow(BASE_ID)).to.not.include('snapshot');
 
-            await trigger(device, SWITCH, 1, 'initialPress', { newPosition: 1 });
-            expect(adapter.states.get(`${BASE_ID}.doorbell`)).to.include({ val: true, ack: true });
+                await trigger(device, SWITCH, 1, 'initialPress', { newPosition: 1 });
+                expect(adapter.states.get(`${BASE_ID}.doorbell`)).to.include({ val: true, ack: true });
+            },
+        );
+    }).timeout(20000);
+    it('resets motion when the camera goes offline', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
+            await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { zone: 1, reason: 0 });
+            expect(adapter.valueOf(BASE_ID, 'zone1')).to.equal(true);
+
+            // The zoneStopped event of zone 1 is lost while the camera is offline
+            device.node.lifecycle.connectionStateChanged.emit(NodeConnectionState.Reconnecting);
+            await settle();
+            expect(adapter.valueOf(BASE_ID, 'zone1')).to.equal(false);
+            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
+
+            // The zone counts again from the next event on
+            await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { zone: 3, reason: 0 });
+            await trigger(device, ZONE_MANAGEMENT, 1, 'zoneStopped', { zone: 3, reason: 0 });
+            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
+        });
+    }).timeout(20000);
+
+    it('ignores a zone event without a zone', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
+            await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { reason: 0 });
+            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
+        });
+    }).timeout(20000);
+
+    it('moves several axes written together in one command', async () => {
+        await withCamera({ deviceType: CAMERA }, async (_device, adapter, writes) => {
+            await Promise.all([write(adapter, 'ptzPan', 20), write(adapter, 'ptzTilt', 45)]);
+            expect(writes.commands).to.deep.equal([{ name: 'mptzSetPosition', request: { pan: 20, tilt: 45 } }]);
+            // The states follow what the camera reports, not the values written
+            expect(adapter.valueOf(BASE_ID, 'ptzPan')).to.equal(10);
+
+            await write(adapter, 'ptzZoom', 3);
+            expect(writes.commands[1]).to.deep.equal({ name: 'mptzSetPosition', request: { zoom: 3 } });
+        });
+    }).timeout(20000);
+
+    it('says why the camera refused a move while it moves', async () => {
+        await withCamera({ deviceType: CAMERA }, async (_device, adapter, writes) => {
+            writes.commandStatus = Status.Busy;
+            await write(adapter, 'ptzPan', 20);
+            await write(adapter, 'ptzPreset', 1);
+            const refusals = adapter.warnings.filter(message => message.includes('it is still moving'));
+            expect(refusals).to.have.length(2);
+            expect(adapter.errors).to.deep.equal([]);
+        });
+    }).timeout(20000);
+
+    it('clamps, parses and rejects written values', async () => {
+        await withCamera({ deviceType: CAMERA }, async (_device, adapter, writes) => {
+            await write(adapter, 'speakerVolume', 500);
+            await write(adapter, 'speakerVolume', '25');
+            await write(adapter, 'privacyLivestream', 'false');
+            await write(adapter, 'statusLight', 0);
+            expect(writes.attributes).to.deep.equal([
+                { speakerVolumeLevel: 200 },
+                { speakerVolumeLevel: 25 },
+                { softLivestreamPrivacyModeEnabled: false },
+                { statusLightEnabled: false },
+            ]);
+
+            await write(adapter, 'speakerVolume', 'loud');
+            await write(adapter, 'privacyLivestream', 'yes');
+            await write(adapter, 'nightVision', 7);
+            expect(writes.attributes).to.have.length(4);
+
+            await write(adapter, 'ptzPan', 1000);
+            await write(adapter, 'ptzZoom', 0);
+            await write(adapter, 'ptzTilt', 'up');
+            await write(adapter, 'ptzPreset', 9);
+            expect(writes.commands).to.deep.equal([
+                { name: 'mptzSetPosition', request: { pan: 170 } },
+                { name: 'mptzSetPosition', request: { zoom: 1 } },
+            ]);
+            expect(adapter.warnings.filter(message => message.includes('no valid value'))).to.have.length(4);
+            expect(adapter.warnings.some(message => message.includes('has no preset 9'))).to.equal(true);
+        });
+    }).timeout(20000);
+
+    it('lists the presets the camera reports', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, adapter, writes) => {
+            await report(device, CAMERA_AV_SETTINGS, 2, 'mptzPresets', [
+                { presetId: 1, name: 'Door', settings: {} },
+                { presetId: 3, name: 'Garage', settings: {} },
+            ]);
+            const common = adapter.objects.get(`${BASE_ID}.ptzPreset`)!.common as ioBroker.StateCommon;
+            expect(common.states).to.deep.equal({ '1': 'Door', '3': 'Garage' });
+
+            await write(adapter, 'ptzPreset', 3);
+            expect(writes.commands).to.deep.equal([{ name: 'mptzMoveToPreset', request: { presetId: 3 } }]);
+        });
+    }).timeout(20000);
+
+    it('keeps only the snapshot of the last format', async () => {
+        await withCamera({ deviceType: CAMERA }, async (_device, adapter) => {
+            await write(adapter, 'snapshot', true);
+            adapter.snapshotCodec = 1; // HEIC
+            await write(adapter, 'snapshot', true);
+            expect([...adapter.files.keys()]).to.deep.equal([`matter.0/cameras/${NODE_ID}-1.heic`]);
+            expect(adapter.valueOf(BASE_ID, 'URL')).to.match(/\.heic\?ts=\d+$/);
+        });
+    }).timeout(20000);
+
+    it('shows no motion for zones without triggers', async () => {
+        await withCamera({ deviceType: CAMERA, zoneTriggers: false }, async (_device, adapter) => {
+            const states = adapter.statesBelow(BASE_ID);
+            expect(states.filter(name => name === 'motion' || name.startsWith('zone'))).to.deep.equal([]);
+        });
+    }).timeout(20000);
+
+    it('drops a move still being collected when the mapping ends', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, adapter, writes) => {
+            const move = write(adapter, 'ptzPan', 20);
+            await device.destroy();
+            await move;
+            await new Promise(resolve => setTimeout(resolve, 150));
+            expect(writes.commands).to.deep.equal([]);
+        });
+    }).timeout(20000);
+
+    it('shows motion from the occupancy sensing of a camera without zones', async () => {
+        await withCamera({ deviceType: CAMERA, ptzAndZones: false, occupancy: true }, async (device, adapter) => {
+            const states = adapter.statesBelow(BASE_ID);
+            expect(states).to.include('motion');
+            expect(states.filter(name => name.startsWith('ptz') || name.startsWith('zone'))).to.deep.equal([]);
+            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(true);
+
+            await report(device, OCCUPANCY_SENSING, 0, 'occupancy', { occupied: false });
+            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
+        });
+    }).timeout(20000);
+});
+
+describe('ioBrokerDeviceFabric for cameras', () => {
+    it('maps a camera without the camera cluster by its raw clusters', async () => {
+        await withCamera({ deviceType: CAMERA, avStream: false }, async (device, adapter) => {
+            expect(device.constructor.name).to.equal('UtilityOnlyToIoBroker');
+            expect(device.deviceTypeSupported).to.equal(false);
+            expect(adapter.infos.some(message => message.includes(LACKS_CLUSTER))).to.equal(true);
+        });
+    }).timeout(20000);
+
+    it('maps an intercom without the camera cluster on its endpoint as lacking it', async () => {
+        await withCamera({ deviceType: INTERCOM, avStream: false }, async (device, adapter) => {
+            expect(device.deviceTypeSupported).to.equal(false);
+            expect(adapter.infos.some(message => message.includes(LACKS_CLUSTER))).to.equal(true);
+        });
+    }).timeout(20000);
+
+    for (const [name, deviceType] of [
+        ['video doorbell', VIDEO_DOORBELL],
+        ['floodlight camera', FLOODLIGHT_CAMERA],
+    ] as const) {
+        it(`maps the endpoint of a ${name} that has its camera on a child endpoint`, async () => {
+            await withCamera({ deviceType, avStream: false }, async (device, adapter) => {
+                expect(device.constructor.name).to.equal('UtilityOnlyToIoBroker');
+                expect(device.deviceTypeSupported).to.equal(true);
+                expect(adapter.infos.some(message => message.includes(LACKS_CLUSTER))).to.equal(false);
+            });
+        }).timeout(20000);
+    }
+
+    it('maps an intercom with the camera cluster on its endpoint as a camera', async () => {
+        await withCamera({ deviceType: INTERCOM, snapshot: false }, async (device, adapter) => {
+            expect(device.constructor.name).to.equal('CameraToIoBroker');
+            expect(adapter.statesBelow(BASE_ID)).to.not.include('URL');
+        });
+    }).timeout(20000);
+
+    it('maps a snapshot camera as a camera', async () => {
+        await withCamera({ deviceType: SNAPSHOT_CAMERA, ptzAndZones: false }, async (device, adapter) => {
+            expect(device.constructor.name).to.equal('CameraToIoBroker');
+            expect(adapter.statesBelow(BASE_ID)).to.include.members(['URL', 'snapshot']);
+        });
+    }).timeout(20000);
+
+    it('maps the doorbell of a video doorbell as a switch', async () => {
+        await withCamera({ deviceType: DOORBELL, avStream: false, doorbellButton: true }, async device => {
+            expect(device.constructor.name).to.equal('GenericSwitchToIoBroker');
         });
     }).timeout(20000);
 });

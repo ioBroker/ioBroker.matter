@@ -481,5 +481,6 @@
     "Mute": "静音",
     "Talking is not available for this stream": "此流不支持通话",
     "Live view is not supported on this device": "此设备不支持实时画面",
-    "Close the current live view first": "请先关闭当前的实时画面"
+    "Close the current live view first": "请先关闭当前的实时画面",
+    "The connection to the camera failed. Is the camera reachable from this browser?": "与摄像头的连接失败。此浏览器能否访问该摄像头？"
 }

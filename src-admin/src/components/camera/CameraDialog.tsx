@@ -204,11 +204,23 @@ export default class CameraDialog extends Component<CameraDialogProps, CameraDia
         this.update(state);
     }
 
-    /** The backend may have ended the session while this page missed its event, e.g. while it reconnected. */
+    /**
+     * `failed`: ICE never connected (the camera is not reachable from this browser), or the backend ended the session
+     * while this page missed the event, e.g. during a reconnect. Reported like a failed start.
+     */
     private onConnectionState(state: RTCPeerConnectionState): void {
-        if (state === 'failed' || state === 'closed') {
-            this.onStop();
+        if (state !== 'failed') {
+            return;
         }
+        this.stream
+            .stop()
+            .catch(error => console.warn('[camera] stopping the failed stream failed', error))
+            .finally(() =>
+                this.onStreamState(
+                    'error',
+                    I18n.t('The connection to the camera failed. Is the camera reachable from this browser?'),
+                ),
+            );
     }
 
     private onTalkChange(): void {

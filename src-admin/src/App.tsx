@@ -546,12 +546,19 @@ class App extends GenericApp<GenericAppProps, AppState> {
         }
     };
 
-    /** A reload gets a new owner id; the old one's sessions end now instead of when its subscription times out. */
+    private get cameraOwnerKey(): string {
+        return `matter.${this.instance}.cameraOwner`;
+    }
+
+    /**
+     * A reloaded page gets a new owner id. The old page's `pagehide` release may not have reached the backend, and
+     * otherwise its sessions end only after its socket closed and the backend's grace period passed. The old id is
+     * stored only by `pagehide`, so a duplicated live tab copies nothing.
+     */
     private releasePreviousCameraOwner(): void {
-        const key = `matter.${this.instance}.cameraOwner`;
         try {
-            const previous = window.sessionStorage.getItem(key);
-            window.sessionStorage.setItem(key, this.cameraOwner);
+            const previous = window.sessionStorage.getItem(this.cameraOwnerKey);
+            window.sessionStorage.removeItem(this.cameraOwnerKey);
             if (previous && previous !== this.cameraOwner) {
                 new CameraClient(this.socket, this.instance, previous).releaseAll();
             }
@@ -563,6 +570,7 @@ class App extends GenericApp<GenericAppProps, AppState> {
     componentDidMount(): void {
         super.componentDidMount();
         window.addEventListener('pagehide', this.onPageHide);
+        window.addEventListener('pageshow', this.onPageShow);
         this.socket.registerConnectionHandler(this.onSocketConnection);
     }
 
@@ -576,10 +584,25 @@ class App extends GenericApp<GenericAppProps, AppState> {
     /** A closed or reloaded page runs no unmount; its subscription ending also ends the sessions, later. */
     onPageHide = (): void => {
         this.cameraClient?.releaseAll();
+        try {
+            window.sessionStorage.setItem(this.cameraOwnerKey, this.cameraOwner);
+        } catch {
+            // the next load then relies on the backend's release
+        }
+    };
+
+    /** A page restored from the back-forward cache is live again, and its id must not be copied to a new tab. */
+    onPageShow = (): void => {
+        try {
+            window.sessionStorage.removeItem(this.cameraOwnerKey);
+        } catch {
+            // nothing stored
+        }
     };
 
     async componentWillUnmount(): Promise<void> {
         window.removeEventListener('pagehide', this.onPageHide);
+        window.removeEventListener('pageshow', this.onPageShow);
         this.socket.unregisterConnectionHandler(this.onSocketConnection);
         window.alert = this.alert as (_message?: any) => void;
         this.alert = null;

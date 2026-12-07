@@ -481,5 +481,6 @@
     "Mute": "Disattiva audio",
     "Talking is not available for this stream": "Parlare non è disponibile per questo stream",
     "Live view is not supported on this device": "La visione dal vivo non è supportata su questo dispositivo",
-    "Close the current live view first": "Chiudi prima la visualizzazione dal vivo attuale"
+    "Close the current live view first": "Chiudi prima la visualizzazione dal vivo attuale",
+    "The connection to the camera failed. Is the camera reachable from this browser?": "La connessione alla telecamera non è riuscita. La telecamera è raggiungibile da questo browser?"
 }

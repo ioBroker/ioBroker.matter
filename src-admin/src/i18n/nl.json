@@ -481,5 +481,6 @@
     "Mute": "Dempen",
     "Talking is not available for this stream": "Spreken is niet beschikbaar voor deze stream",
     "Live view is not supported on this device": "Live-weergave wordt niet ondersteund op dit apparaat",
-    "Close the current live view first": "Sluit eerst de huidige live-weergave"
+    "Close the current live view first": "Sluit eerst de huidige live-weergave",
+    "The connection to the camera failed. Is the camera reachable from this browser?": "De verbinding met de camera is mislukt. Is de camera bereikbaar vanuit deze browser?"
 }

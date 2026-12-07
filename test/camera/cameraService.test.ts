@@ -229,7 +229,7 @@ describe('CameraService', () => {
             expect(response).to.deep.equal({ error: 'read failed', errorCode: ServerErrorCode.SDKStackError });
         });
 
-        it('starts nothing while it closes', async () => {
+        it('starts nothing while it closes (characterization)', async () => {
             const { io, invoked } = fakeCamera(STATE);
             const service = serviceWith(io);
             const closing = service.close();

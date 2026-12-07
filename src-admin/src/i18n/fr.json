@@ -481,5 +481,6 @@
     "Mute": "Couper le son",
     "Talking is not available for this stream": "Parler n'est pas disponible pour ce flux",
     "Live view is not supported on this device": "La vue en direct n'est pas prise en charge sur cet appareil",
-    "Close the current live view first": "Fermez d'abord la vue en direct actuelle"
+    "Close the current live view first": "Fermez d'abord la vue en direct actuelle",
+    "The connection to the camera failed. Is the camera reachable from this browser?": "La connexion à la caméra a échoué. La caméra est-elle accessible depuis ce navigateur ?"
 }

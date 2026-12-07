@@ -1053,8 +1053,9 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
      * What the endpoint offers for the camera view of the admin:
      * - live view: a WebRTC Transport Provider fed by an AV Stream Management with the Video or Audio feature (the
      *   matterjs-server dashboard checks only that both clusters are present);
-     * - snapshot: as the dashboard's `supportsSnapshot`, CaptureSnapshot in the AcceptedCommandList, and the Snapshot
-     *   feature or, for cameras that leave the feature bit unset, a non-empty SnapshotCapabilities list.
+     * - snapshot: CaptureSnapshot in the AcceptedCommandList and the Snapshot feature, which `SnapshotStreamAllocate`
+     *   requires. The dashboard's `supportsSnapshot` also accepts a non-empty SnapshotCapabilities list without the
+     *   feature, but the stream manager refuses such a snapshot.
      *
      * `undefined` when the endpoint offers neither.
      */
@@ -1066,11 +1067,9 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
         const features = globals.featureMap;
         const liveView =
             (features.video || features.audio) && this.appEndpoint.behaviors.has(WebRtcTransportProviderClient);
-        const snapshotCapabilities =
-            this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient)?.snapshotCapabilities ?? [];
         const snapshot =
-            globals.acceptedCommandList.includes(CameraAvStreamManagement.commands.captureSnapshot.id) &&
-            (features.snapshot || snapshotCapabilities.length > 0);
+            features.snapshot &&
+            globals.acceptedCommandList.includes(CameraAvStreamManagement.commands.captureSnapshot.id);
         return liveView || snapshot ? { liveView, snapshot } : undefined;
     }
 

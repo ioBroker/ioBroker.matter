@@ -1187,7 +1187,10 @@ class Controller implements GeneralNode {
                 }
                 return fabric.nodeId;
             },
-            node: nodeId => this.#nodes.get(nodeId.toString())?.node,
+            node: nodeId => {
+                const peerAddress = this.#peerAddress(nodeId);
+                return peerAddress === undefined ? undefined : this.#serverNode?.peers.get(peerAddress);
+            },
             syncTime: nodeId => this.#syncNodeTime(nodeId),
             formatNode: nodeId => this.#nodeIdLogLabel(nodeId),
             sendToGui: event =>

@@ -194,7 +194,10 @@ async function cameraSupportOf(seed: CameraSeed): Promise<GenericDeviceToIoBroke
     }
 }
 
-describe('camera support of a controller device', () => {
+describe('camera support of a controller device', function () {
+    // Each case starts a controller node twice, which takes longer than the default on slow CI runners
+    this.timeout(20000);
+
     it('offers live view and snapshots for a camera with video and snapshot', async () => {
         expect(await cameraSupportOf({ features: ['audio', 'video', 'snapshot'], webRtcProvider: true })).to.deep.equal(
             { liveView: true, snapshot: true },
@@ -227,23 +230,13 @@ describe('camera support of a controller device', () => {
         expect(await cameraSupportOf({ features: undefined, webRtcProvider: true })).to.equal(undefined);
     });
 
-    describe('snapshot, as the matterjs-server dashboard decides it', () => {
-        it('falls back to a non-empty SnapshotCapabilities list without the feature bit', async () => {
+    describe('snapshot, as the camera stream manager accepts it', () => {
+        it('is false without the feature bit, even with SnapshotCapabilities', async () => {
             const support = await cameraSupportOf({
                 features: ['video'],
                 webRtcProvider: true,
                 acceptsCaptureSnapshot: true,
                 snapshotCapabilities: 1,
-            });
-            expect(support?.snapshot).to.equal(true);
-        });
-
-        it('is false without the feature bit or capabilities', async () => {
-            const support = await cameraSupportOf({
-                features: ['video'],
-                webRtcProvider: true,
-                acceptsCaptureSnapshot: true,
-                snapshotCapabilities: 0,
             });
             expect(support?.snapshot).to.equal(false);
         });

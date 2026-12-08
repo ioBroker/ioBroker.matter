@@ -191,6 +191,8 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) Added live view, talkback (needs HTTPS or localhost) and snapshots of Matter cameras in the admin (controller)
+* (@GermanBluefox) Added states for Matter cameras (controller): settings, pan/tilt/zoom, motion per zone, the audio doorbell button and snapshots stored as files
+* (@GermanBluefox) **Behavior change:** The camera, doorbell button and light of a video doorbell, the camera and light of a floodlight camera, and the call button of an intercom are now devices of their own
 * (@Apollon77) **IMPORTANT:** Node.js 22.19.0 or newer is required
 * (@Apollon77) **IMPORTANT:** Pairing now checks the device attestation against the DCL (with a bundled copy for use without network) and refuses a device that fails. Devices with a test certificate need the setting "Allow test devices and custom/unofficial OTA updates" (renamed). The controller contacts the production and test DCL at start and once a day. Already paired devices are not affected
 * (@Apollon77) **IMPORTANT:** The files matter.js downloads move to `matter.<instance>.cache` and hand-imported OTA images to `matter.<instance>.custom-ota` on the first start. A folder that cannot be moved is logged and has to be moved by hand

@@ -9,7 +9,8 @@ import { TranslatableText } from '../JsonConfigUtils';
 import { EventEmitter } from 'node:events';
 
 export interface DeviceOptions extends BridgeDeviceDescription {
-    additionalStateData?: { [key: string]: Partial<DetectorState> };
+    /** Per property: overrides of the detected state, and the description of the state object. */
+    additionalStateData?: { [key: string]: Partial<DetectorState> & { defaultDesc?: string } };
     dimmerOnLevel?: number;
     dimmerUseLastLevelForOn?: boolean;
     actionAllowedByIdentify?: boolean;
@@ -766,6 +767,15 @@ export abstract class GenericDevice extends EventEmitter {
     /** Check if a custom state exists */
     hasCustomState(customPropertyName: string): boolean {
         return this.#customStates.has(customPropertyName);
+    }
+
+    /** Replaces the values an enum custom state lists, both in its object and for reading labels written to it. */
+    async updateCustomModes(customPropertyName: string, modes: { [key: string]: string }): Promise<void> {
+        const state = this.#customStates.get(customPropertyName);
+        if (!state) {
+            throw new Error(`Custom state ${customPropertyName} not found`);
+        }
+        await state.updateModes(modes);
     }
 
     /** Get the value of a custom state */

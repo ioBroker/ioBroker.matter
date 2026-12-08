@@ -21,6 +21,7 @@ import {
     type Behavior,
     type ClientNode,
     type ContinuousDiscovery,
+    type EndpointNumber,
     type ServerAddressUdp,
     type SoftwareUpdateInfo,
     type CommissioningDiscovery,
@@ -109,6 +110,7 @@ import { Readable } from 'node:stream';
 import { join } from 'node:path';
 import { OtaProviderEndpoint } from '@matter/main/endpoints';
 import { CameraControllerEndpoint, CameraService, type CameraMessageCommand } from './camera/CameraService';
+import type { SnapshotResult } from './camera/CameraStreamManager';
 
 const SHUTDOWN_STEP_BUDGET = Seconds(2);
 
@@ -1214,6 +1216,15 @@ class Controller implements GeneralNode {
             return { error: 'Camera support is not available. Is the controller running?' };
         }
         return service.handleMessage(command, message);
+    }
+
+    /** Takes a snapshot of a camera endpoint of a paired node, for its snapshot state. */
+    async captureCameraSnapshot(nodeId: NodeId, endpointId: EndpointNumber): Promise<SnapshotResult> {
+        const service = this.#cameraService;
+        if (service === undefined) {
+            throw new Error('Camera support is not available. Is the controller running?');
+        }
+        return service.snapshot(nodeId, endpointId);
     }
 
     /** Ends the camera live views of one admin page (`owner`). */

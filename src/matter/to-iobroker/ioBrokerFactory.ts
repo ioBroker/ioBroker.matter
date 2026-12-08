@@ -2,8 +2,14 @@ import { DeviceClassification, DeviceTypeModel, MatterModel, RequirementElement 
 import type { ClassExtends, Endpoint, ClientNode } from '@matter/main';
 import * as Devices from '@matter/main/devices';
 import * as Endpoints from '@matter/main/endpoints';
-import { ColorControlClient, DescriptorClient, LevelControlClient } from '@matter/main/behaviors';
+import {
+    CameraAvStreamManagementClient,
+    ColorControlClient,
+    DescriptorClient,
+    LevelControlClient,
+} from '@matter/main/behaviors';
 import { formatPeerLogLabel } from '../nodeLogLabel';
+import { CameraToIoBroker } from './CameraToIoBroker';
 import { ContactSensorToIoBroker } from './ContactSensorToIoBroker';
 import { DimmableToIoBroker } from './DimmableToIoBroker';
 import { DoorLockToIoBroker } from './DoorLockToIoBroker';
@@ -75,6 +81,21 @@ export function identifyDeviceTypes(endpoint: Endpoint): {
 
 const mandatoryApplicationChildCache = new Map<string, boolean>();
 
+/** Camera device types that have their camera on a child endpoint, so their own endpoint needs no camera cluster. */
+const CAMERA_ON_CHILD_TYPES = new Set<number>([
+    Devices.VideoDoorbellDeviceDefinition.deviceType,
+    Devices.FloodlightCameraDeviceDefinition.deviceType,
+]);
+
+/**
+ * Camera device types whose parts are devices of their own: the camera, the doorbell button and the light of a video
+ * doorbell or a floodlight camera, and the call button of an intercom.
+ */
+const CAMERA_TYPES_WITH_OWN_PARTS = new Set<number>([
+    ...CAMERA_ON_CHILD_TYPES,
+    Devices.IntercomDeviceDefinition.deviceType,
+]);
+
 /**
  * Whether a device type composes an application device type, so that a child endpoint of that type is a part of the
  * device instead of a device of its own.
@@ -121,6 +142,9 @@ export function childEndpointsAreOwnDevices(
     ) {
         return true;
     }
+    if (appTypes.some(({ deviceType }) => CAMERA_TYPES_WITH_OWN_PARTS.has(deviceType.id))) {
+        return true;
+    }
     // An endpoint owns its parts only where the device type model says a part has to be there; anything a vendor
     // optionally attached - the sensors on an air purifier, say - is a device the user expects on its own.
     // The answer covers all parts of the endpoint, so an optional part of a composing type - an oven's cooktop -
@@ -162,6 +186,21 @@ async function ioBrokerDeviceFabric(
         case Devices.AirQualitySensorDeviceDefinition.deviceType:
             DeviceType = AirQualitySensorToIoBroker;
             break;
+        case Devices.AudioDoorbellDeviceDefinition.deviceType:
+        case Devices.CameraDeviceDefinition.deviceType:
+        case Devices.FloodlightCameraDeviceDefinition.deviceType:
+        case Devices.IntercomDeviceDefinition.deviceType:
+        case Devices.SnapshotCameraDeviceDefinition.deviceType:
+        case Devices.VideoDoorbellDeviceDefinition.deviceType:
+            if (endpoint.behaviors.has(CameraAvStreamManagementClient)) {
+                DeviceType = CameraToIoBroker;
+            } else {
+                DeviceType = UtilityOnlyToIoBroker;
+                // Only a video doorbell or floodlight camera has its camera elsewhere, on a child endpoint
+                isSupportedDeviceType = CAMERA_ON_CHILD_TYPES.has(primaryDeviceType.deviceType.id);
+                lacksRequiredCluster = !isSupportedDeviceType;
+            }
+            break;
         case Devices.ColorTemperatureLightDeviceDefinition.deviceType:
         case Devices.ExtendedColorLightDeviceDefinition.deviceType:
             // One mapping for both, as a colour temperature light can also have hue and saturation
@@ -197,6 +236,7 @@ async function ioBrokerDeviceFabric(
         case Devices.FlowSensorDeviceDefinition.deviceType:
             DeviceType = FlowSensorToIoBroker;
             break;
+        case Devices.DoorbellDeviceDefinition.deviceType:
         case Devices.GenericSwitchDeviceDefinition.deviceType:
             DeviceType = GenericSwitchToIoBroker;
             break;

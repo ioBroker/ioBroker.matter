@@ -145,7 +145,7 @@ function booleanOf(value: unknown): boolean | undefined {
 
 /**
  * A state value as an integer within the limits, or wrapped around `modulo`; undefined for no number or a value an
- * enumeration lacks.
+ * enumeration lacks. When the limits cross, as with an absent ZoomMax that matter.js reads as 0, the minimum wins.
  */
 function integerOf(value: unknown, { min, max, values }: Limits, modulo?: number): number | undefined {
     const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
@@ -159,7 +159,7 @@ function integerOf(value: unknown, { min, max, values }: Limits, modulo?: number
     if (values !== undefined) {
         return values.includes(integer) ? integer : undefined;
     }
-    return Math.min(max ?? integer, Math.max(min ?? integer, integer));
+    return Math.max(min ?? -Infinity, Math.min(max ?? Infinity, integer));
 }
 
 function numberOrUndefined(value: unknown): number | undefined {

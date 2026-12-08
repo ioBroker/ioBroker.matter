@@ -88,6 +88,8 @@ interface CameraOptions {
     occupancy?: boolean;
     /** The Snapshot feature. Default true. */
     snapshot?: boolean;
+    /** The ZoomMax attribute, which a camera with mechanical zoom must have. Default true. */
+    zoomMax?: boolean;
 }
 
 function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): void {
@@ -191,12 +193,12 @@ function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): 
         [5, 9, 11],
     );
     if (ptzAndZones) {
-        seedPtzAndZones(store, ep);
+        seedPtzAndZones(store, ep, options.zoomMax ?? true);
     }
     seedSwitch(store, ep, options.doorbellButton);
 }
 
-function seedPtzAndZones(store: Store, ep: string): void {
+function seedPtzAndZones(store: Store, ep: string, withZoomMax: boolean): void {
     store[`${ep}.${CAMERA_AV_SETTINGS}`] = cluster(
         {
             '0': { pan: 10, tilt: -5, zoom: 1 }, // MptzPosition
@@ -205,7 +207,7 @@ function seedPtzAndZones(store: Store, ep: string): void {
                 { presetId: 1, name: 'Door', settings: { pan: 0, tilt: 0, zoom: 1 } },
                 { presetId: 2, name: '' },
             ],
-            '4': 10, // ZoomMax
+            ...(withZoomMax ? { '4': 10 } : {}), // ZoomMax
             '5': -90, // TiltMin
             '6': 90, // TiltMax
             '7': -170, // PanMin
@@ -783,6 +785,13 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             ]);
             expect(adapter.warnings.filter(message => message.includes('no valid value'))).to.have.length(4);
             expect(adapter.warnings.some(message => message.includes('has no preset 9'))).to.equal(true);
+        });
+    }).timeout(20000);
+
+    it('keeps the zoom at 1 or more when the camera reports no ZoomMax, which matter.js reads as 0', async () => {
+        await withCamera({ deviceType: CAMERA, zoomMax: false }, async (_device, adapter, writes) => {
+            await write(adapter, 'ptzZoom', 0);
+            expect(writes.commands).to.deep.equal([{ name: 'mptzSetPosition', request: { zoom: 1 } }]);
         });
     }).timeout(20000);
 

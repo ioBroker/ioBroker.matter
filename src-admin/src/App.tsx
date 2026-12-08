@@ -591,10 +591,20 @@ class App extends GenericApp<GenericAppProps, AppState> {
         }
     };
 
-    /** A page restored from the back-forward cache is live again, and its id must not be copied to a new tab. */
-    onPageShow = (): void => {
+    /**
+     * A page restored from the back-forward cache is live again, and its id must not be copied to a new tab. A normal
+     * load also fires `pageshow`, usually before the socket connects, and must leave the id to
+     * {@link releasePreviousCameraOwner}.
+     */
+    onPageShow = (event: PageTransitionEvent): void => {
+        if (!event.persisted) {
+            return;
+        }
         try {
-            window.sessionStorage.removeItem(this.cameraOwnerKey);
+            // Another page of this tab may have stored its own id since, which the next load still has to release
+            if (window.sessionStorage.getItem(this.cameraOwnerKey) === this.cameraOwner) {
+                window.sessionStorage.removeItem(this.cameraOwnerKey);
+            }
         } catch {
             // nothing stored
         }

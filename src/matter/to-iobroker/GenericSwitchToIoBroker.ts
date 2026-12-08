@@ -63,7 +63,7 @@ export class GenericSwitchToIoBroker extends GenericDeviceToIoBroker {
         this.enableDeviceTypeStateForEvent(PropertyType.Press, {
             endpointId: this.appEndpoint.number,
             clusterId: Switch.id,
-            eventName: 'initialPress',
+            eventName: 'shortRelease',
             convertValue: () => true,
         });
 

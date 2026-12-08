@@ -804,6 +804,25 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
         });
     }).timeout(20000);
 
+    it('selects the written preset when two presets share a name', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, adapter, writes) => {
+            await report(device, CAMERA_AV_SETTINGS, 2, 'mptzPresets', [
+                { presetId: 1, name: 'Door', settings: {} },
+                { presetId: 2, name: 'Door', settings: {} },
+                { presetId: 3, name: 'Door (2)', settings: {} },
+            ]);
+            const common = adapter.objects.get(`${BASE_ID}.ptzPreset`)!.common as ioBroker.StateCommon;
+            expect(common.states).to.deep.equal({ '1': 'Door (1)', '2': 'Door (2)', '3': 'Door (2) (3)' });
+
+            await write(adapter, 'ptzPreset', 2);
+            await write(adapter, 'ptzPreset', 3);
+            expect(writes.commands).to.deep.equal([
+                { name: 'mptzMoveToPreset', request: { presetId: 2 } },
+                { name: 'mptzMoveToPreset', request: { presetId: 3 } },
+            ]);
+        });
+    }).timeout(20000);
+
     it('drops presets the camera removed while the adapter was not running', async () => {
         await withCameraPeer({ deviceType: CAMERA }, async (peer, adapter) => {
             await adapter.extendObjectAsync(`${BASE_ID}.ptzPreset`, {
@@ -825,6 +844,21 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             } finally {
                 await device.destroy();
             }
+        });
+    }).timeout(20000);
+
+    it('stores no snapshot that arrives after the mapping was destroyed', async () => {
+        await withCameraPeer({ deviceType: CAMERA }, async (peer, adapter) => {
+            const device = await mapCamera(peer, adapter);
+            const controller = adapter.controllerNode!;
+            const capture = controller.captureCameraSnapshot;
+            controller.captureCameraSnapshot = async (nodeId, endpointId) => {
+                await device.destroy();
+                return capture(nodeId, endpointId);
+            };
+            await write(adapter, 'snapshot', true);
+            expect([...adapter.files.keys()]).to.deep.equal([]);
+            expect(adapter.valueOf(BASE_ID, 'URL')).to.not.match(/\?ts=/);
         });
     }).timeout(20000);
 

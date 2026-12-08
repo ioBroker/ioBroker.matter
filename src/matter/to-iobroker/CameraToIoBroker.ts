@@ -546,8 +546,13 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
 
     async #clearZones(): Promise<void> {
         this.#triggeredZones.clear();
+        await this.#writeZoneStates();
+    }
+
+    /** Writes what `#triggeredZones` holds when each write starts, so a trigger arriving meanwhile is not undone. */
+    async #writeZoneStates(): Promise<void> {
         for (const { zoneId } of this.#zones) {
-            await this.#updateCustomValue(cameraZoneStateName(zoneId), false);
+            await this.#updateCustomValue(cameraZoneStateName(zoneId), this.#triggeredZones.has(zoneId));
         }
         await this.#updateZoneMotion();
     }
@@ -597,6 +602,10 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
                 throw new Error('the controller is not running');
             }
             const snapshot = await controller.captureCameraSnapshot(nodeId, this.appEndpoint.number);
+            // A rebuilt or removed node must not get a picture after its mapping is gone
+            if (this.#destroyed) {
+                return;
+            }
             const isHeic = snapshot.imageCodec === CameraAvStreamManagement.ImageCodec.Heic;
             const baseName = `cameras/${nodeId}-${this.appEndpoint.number}`;
             const fileName = `${baseName}.${isHeic ? 'heic' : 'jpg'}`;
@@ -628,10 +637,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     async initializeStates(): Promise<void> {
         await super.initializeStates();
         // Zones report only changes, so they start without motion
-        for (const { zoneId } of this.#zones) {
-            await this.#updateCustomValue(cameraZoneStateName(zoneId), this.#triggeredZones.has(zoneId));
-        }
-        await this.#updateZoneMotion();
+        await this.#writeZoneStates();
     }
 
     override async destroy(options?: { keepConnectionState?: boolean }): Promise<void> {
@@ -651,8 +657,23 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     }
 }
 
+/**
+ * The labels of the preset state. Preset names need not be unique (spec 11.3.5.4.2), but a written label selects the
+ * first preset that has it, so every label must be unique: a repeated name, or one an earlier label already took,
+ * gets the preset id.
+ */
 function presetStates(presets?: readonly CameraAvSettingsUserLevelManagement.MptzPreset[]): Record<string, string> {
-    return Object.fromEntries(
-        (presets ?? []).map(({ presetId, name }) => [presetId.toString(), name || `Preset ${presetId}`]),
-    );
+    const named = (presets ?? []).map(({ presetId, name }) => ({ presetId, name: name || `Preset ${presetId}` }));
+    const repeated = (name: string): boolean => named.filter(preset => preset.name === name).length > 1;
+    const used = new Set<string>();
+    const states: Record<string, string> = {};
+    for (const { presetId, name } of named) {
+        let label = repeated(name) ? `${name} (${presetId})` : name;
+        while (used.has(label)) {
+            label = `${label} (${presetId})`;
+        }
+        used.add(label);
+        states[presetId.toString()] = label;
+    }
+    return states;
 }

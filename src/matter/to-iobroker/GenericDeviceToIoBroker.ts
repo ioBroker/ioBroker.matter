@@ -23,6 +23,9 @@ import {
     PowerSourceClient,
 } from '@matter/main/behaviors';
 import { type DecodedEventData, Read } from '@matter/main/protocol';
+import { CameraAvStreamManagementClient } from '@matter/main/behaviors/camera-av-stream-management';
+import { CameraAvStreamManagement } from '@matter/main/clusters/camera-av-stream-management';
+import { WebRtcTransportProviderClient } from '@matter/main/behaviors/web-rtc-transport-provider';
 import type { GenericDevice } from '../../lib';
 import { PropertyType } from '../../lib/devices/DeviceStateObject';
 import type { DeviceOptions } from '../../lib/devices/GenericDevice';
@@ -342,6 +345,23 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             return;
         }
         this.#addMatterMapping(attributePathToString({ endpointId, clusterId, attributeName }), matterValueChanged);
+    }
+
+    /**
+     * Calls `handler` for each occurrence of a Matter event, for a state the device type does not know, such as a
+     * custom state. Nothing is registered when the endpoint lacks the cluster.
+     */
+    protected registerHandlerForEvent(data: {
+        endpointId: EndpointNumber;
+        clusterId: ClusterId;
+        eventName: string;
+        handler: (event: DecodedEventData<unknown>) => MaybePromise<void>;
+    }): void {
+        const { endpointId, clusterId, eventName, handler } = data;
+        if (this.#getClusterState(endpointId, clusterId) === undefined) {
+            return;
+        }
+        this.#addMatterMapping(eventPathToString({ endpointId, clusterId, eventName }), handler);
     }
 
     #addMatterMapping(pathId: string, mapping: PropertyType | ((value: any) => MaybePromise<any>)): void {
@@ -1027,6 +1047,30 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
 
     hasIdentify(): boolean {
         return !!this.appEndpoint.behaviors.supported.identify;
+    }
+
+    /**
+     * What the endpoint offers for the camera view of the admin:
+     * - live view: a WebRTC Transport Provider fed by an AV Stream Management with the Video or Audio feature (the
+     *   matterjs-server dashboard checks only that both clusters are present);
+     * - snapshot: CaptureSnapshot in the AcceptedCommandList and the Snapshot feature, which `SnapshotStreamAllocate`
+     *   requires. The dashboard's `supportsSnapshot` also accepts a non-empty SnapshotCapabilities list without the
+     *   feature, but the stream manager refuses such a snapshot.
+     *
+     * `undefined` when the endpoint offers neither.
+     */
+    get cameraSupport(): { liveView: boolean; snapshot: boolean } | undefined {
+        const globals = this.appEndpoint.maybeGlobalsOf(CameraAvStreamManagementClient);
+        if (globals === undefined) {
+            return undefined;
+        }
+        const features = globals.featureMap;
+        const liveView =
+            (features.video || features.audio) && this.appEndpoint.behaviors.has(WebRtcTransportProviderClient);
+        const snapshot =
+            features.snapshot &&
+            globals.acceptedCommandList.includes(CameraAvStreamManagement.commands.captureSnapshot.id);
+        return liveView || snapshot ? { liveView, snapshot } : undefined;
     }
 
     async identify(identifyTime = 10): Promise<void> {

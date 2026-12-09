@@ -1,5 +1,11 @@
 import type { Types } from '@iobroker/type-detector';
 
+import type {
+    CameraSessionEndedData,
+    CameraStreamEvictedData,
+    WebRtcCallbackData,
+} from './components/camera/cameraTypes';
+
 export interface MatterAdapterConfig extends ioBroker.AdapterConfig {
     interface: string;
     debug: boolean;
@@ -176,6 +182,19 @@ export interface NodeStateResponse {
     connectionInfo?: ConnectionInfo[];
 }
 
+/**
+ * A camera event of the matterjs-server API, as the backend sends it in a `cameraEvent` message.
+ * Keep in sync with `CameraGuiEvent` in src/ioBrokerTypes.ts.
+ */
+export type CameraGuiEvent = {
+    /** The page that owns the session; absent for events every page may act on. */
+    owner?: string;
+} & (
+    | { event: 'webrtc_callback'; data: WebRtcCallbackData }
+    | { event: 'camera_session_ended'; data: CameraSessionEndedData }
+    | { event: 'camera_stream_evicted'; data: CameraStreamEvictedData }
+);
+
 export interface GUIMessage {
     command:
         | 'bridgeStates'
@@ -191,7 +210,9 @@ export interface GUIMessage {
         | 'updateSuccess'
         | 'updateFailed'
         | 'networkGraphUpdate'
-        | 'threadDiagnosticsUpdate';
+        | 'threadDiagnosticsUpdate'
+        | 'cameraView'
+        | 'cameraEvent';
     states?: { [uuid: string]: NodeStateResponse };
     device?: CommissionableDevice;
     processing?: { id: string; inProgress: boolean }[] | null;
@@ -199,6 +220,17 @@ export interface GUIMessage {
     networkGraphData?: NetworkGraphData;
     /** Single Thread diagnostics batch pushed via `threadDiagnosticsUpdate`. */
     threadDiagnostics?: ThreadDiagnosticsBatch;
+
+    /** `cameraView`: the camera endpoint whose live view or snapshot the user asked for in the Device Manager */
+    camera?: {
+        nodeId: string;
+        endpointId: number;
+        name?: ioBroker.StringOrTranslated;
+        liveView: boolean;
+        snapshot: boolean;
+    };
+    /** `cameraEvent`: the event of the matterjs-server camera API */
+    cameraEvent?: CameraGuiEvent;
 
     /** Used for identify popup */
     identifyUuid?: string;

@@ -245,5 +245,8 @@
     "Connected": "Під'єднано",
     "Disconnected": "Від'єднано",
     "Reconnecting": "Перепідключення",
-    "Waiting For Device Discovery": "Очікування виявлення пристрою"
+    "Waiting For Device Discovery": "Очікування виявлення пристрою",
+    "Show the live view": "Показати пряму трансляцію",
+    "Take a snapshot": "Зробити знімок",
+    "Open the Matter adapter settings to see the camera.": "Відкрийте налаштування адаптера Matter, щоб побачити камеру."
 }

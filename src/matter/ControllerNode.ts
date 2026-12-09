@@ -21,6 +21,7 @@ import {
     type Behavior,
     type ClientNode,
     type ContinuousDiscovery,
+    type EndpointNumber,
     type ServerAddressUdp,
     type SoftwareUpdateInfo,
     type CommissioningDiscovery,
@@ -108,6 +109,10 @@ import { readdir, stat, mkdir, unlink } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { join } from 'node:path';
 import { OtaProviderEndpoint } from '@matter/main/endpoints';
+import { CameraControllerEndpoint, CameraService, type CameraMessageCommand } from './camera/CameraService';
+import type { SnapshotResult } from './camera/CameraStreamManager';
+
+const SHUTDOWN_STEP_BUDGET = Seconds(2);
 
 export interface ControllerCreateOptions {
     adapter: MatterAdapter;
@@ -192,6 +197,10 @@ class Controller implements GeneralNode {
     #timeSyncManager?: TimeSyncManager;
     #threadDetailsPoller?: ThreadDetailsPoller;
     #fabricIndex?: FabricIndex;
+    /** The controller's WebRTC requestor endpoint, where cameras send their answers and ICE candidates. */
+    #cameraRequestor?: Endpoint<CameraControllerEndpoint>;
+    /** Camera live view and snapshots; set once the controller runs. */
+    #cameraService?: CameraService;
     /** Guards against subscribing to the same icd.changed more than once across repeated registration calls. */
     readonly #icdChangeSubscribed = new WeakSet<GeneralMatterNode>();
     /** Node ids with an unawaited LIT network-data read still in flight; see `refreshNodeNetworkData`. */
@@ -439,6 +448,7 @@ class Controller implements GeneralNode {
     async #discardServerNode(serverNode: ServerNode): Promise<void> {
         this.#serverNode = undefined;
         this.#otaProvider = undefined;
+        this.#cameraRequestor = undefined;
         this.#fabricIndex = undefined;
         this.#unwatchAllPeers();
         // A node that will not close keeps its mDNS sockets and storage handles
@@ -529,6 +539,7 @@ class Controller implements GeneralNode {
                     if (nodeId !== undefined) {
                         this.#unregisterNodeFromTimeSync(nodeId);
                         this.#unregisterNodeFromThreadPolling(nodeId);
+                        this.#cameraService?.nodeRemoved(nodeId);
                         const nodeIdStr = nodeId.toString();
                         this.#removeDecommissionedNode(nodeIdStr).catch(error =>
                             this.#adapter.log.warn(
@@ -555,6 +566,12 @@ class Controller implements GeneralNode {
                         case EndpointLifecycle.Change.Destroyed:
                             if (endpoint !== peer) {
                                 this.#scheduleStructureRebuild(watched);
+                                if (
+                                    type === EndpointLifecycle.Change.PartsReady &&
+                                    watched.commissionedNodeId !== undefined
+                                ) {
+                                    this.#cameraService?.endpointAdded(watched.commissionedNodeId);
+                                }
                             }
                             break;
                         // A changed cluster set or feature map on an endpoint, the root included
@@ -566,7 +583,12 @@ class Controller implements GeneralNode {
             );
             observers.on(
                 peer.eventsOf(NetworkClient).subscriptionAlive,
-                this.#contained('subscription report', () => watched.rebuild.reportCompleted()),
+                this.#contained('subscription report', () => {
+                    watched.rebuild.reportCompleted();
+                    if (watched.commissionedNodeId !== undefined) {
+                        this.#cameraService?.reportCompleted(watched.commissionedNodeId);
+                    }
+                }),
             );
         };
         // Discovery adds commissionable devices to the same collection, and the expiration cull drops them
@@ -678,6 +700,15 @@ class Controller implements GeneralNode {
                 deviceNode
                     ?.handleChangedAttributes(change.endpoint, change.behavior, change.properties)
                     .catch(error => this.#adapter.log.error(`Error handling attribute change: ${error}`));
+                const changedNodeId = peer.state.commissioning?.peerAddress?.nodeId;
+                if (changedNodeId !== undefined && change.endpoint.maybeNumber !== undefined) {
+                    this.#cameraService?.attributesChanged(
+                        changedNodeId,
+                        change.endpoint.maybeNumber,
+                        clusterId,
+                        change.properties,
+                    );
+                }
                 if (this.#isNetworkRelevantCluster(clusterId)) {
                     this.#sendNetworkGraphUpdate();
                 }
@@ -696,6 +727,10 @@ class Controller implements GeneralNode {
                 deviceNode
                     ?.handleTriggeredEvent(change)
                     .catch(error => this.#adapter.log.error(`Error handling event: ${error}`));
+                const eventNodeId = peer.state.commissioning?.peerAddress?.nodeId;
+                if (eventNodeId !== undefined) {
+                    this.#cameraService?.eventTriggered(eventNodeId, change.behavior.cluster.id, change.event.id);
+                }
 
                 if (change.behavior.cluster.id === TIME_SYNC_CLUSTER_ID && change.event.id === TIME_FAILURE_EVENT_ID) {
                     const peerAddress = peer.state.commissioning.peerAddress;
@@ -796,7 +831,10 @@ class Controller implements GeneralNode {
         return !!(this.#adapter.config as MatterAdapterConfig).allowUnofficialUpdates;
     }
 
-    /** Creates the controller node with its OTA provider. A node created before a failure is discarded again. */
+    /**
+     * Creates the controller node with its OTA provider and its camera controller endpoint. A node created before a
+     * failure is discarded again; a failing camera controller endpoint only leaves the controller without cameras.
+     */
     async #createServerNode(): Promise<{ serverNode: ServerNode; otaProvider: Endpoint<OtaProviderEndpoint> }> {
         const serverNode = await ServerNode.create(ServerNode.RootEndpoint.with(ControllerBehavior), {
             environment: this.#adapter.matterEnvironment,
@@ -816,6 +854,7 @@ class Controller implements GeneralNode {
                 await otaProvider.setStateOf(SoftwareUpdateManager, { allowTestOtaImages: true });
                 this.#adapter.log.info('Enabled test OTA images (test-net DCL)');
             }
+            await this.#addCameraRequestor(serverNode);
             return { serverNode, otaProvider };
         } catch (error) {
             await this.#discardServerNode(serverNode);
@@ -908,6 +947,8 @@ class Controller implements GeneralNode {
         this.#startTimeSync();
 
         this.#startThreadDiagnostics();
+
+        await this.#startCameraService(fabricIndex);
 
         this.#registerChangeHandlers();
 
@@ -1111,6 +1152,84 @@ class Controller implements GeneralNode {
             return undefined;
         }
         return PeerAddress({ nodeId, fabricIndex: this.#fabricIndex });
+    }
+
+    /**
+     * Adds the endpoint cameras send the answers and ICE candidates of a WebRTC session to. A failure is logged, and
+     * the controller runs without camera support.
+     */
+    async #addCameraRequestor(serverNode: ServerNode): Promise<void> {
+        try {
+            this.#cameraRequestor = await serverNode.add(
+                new Endpoint(CameraControllerEndpoint, { id: 'camera-controller' }),
+            );
+        } catch (error) {
+            this.#adapter.log.warn(`Camera live view is not available: ${inspect(error, { depth: 10 })}`);
+        }
+    }
+
+    /**
+     * Camera streaming needs the requestor endpoint; without it, or when the service fails to start, the controller
+     * runs on without camera support.
+     */
+    async #startCameraService(fabricIndex: FabricIndex): Promise<void> {
+        const requestor = this.#cameraRequestor;
+        if (requestor === undefined) {
+            return;
+        }
+        const service = new CameraService({
+            requestor,
+            fabricIndex,
+            localNodeId: () => {
+                const fabric = this.#currentFabric();
+                if (fabric === undefined) {
+                    throw new Error('The controller has no fabric');
+                }
+                return fabric.nodeId;
+            },
+            node: nodeId => {
+                const peerAddress = this.#peerAddress(nodeId);
+                return peerAddress === undefined ? undefined : this.#serverNode?.peers.get(peerAddress);
+            },
+            syncTime: nodeId => this.#syncNodeTime(nodeId),
+            formatNode: nodeId => this.#nodeIdLogLabel(nodeId),
+            sendToGui: event =>
+                void this.#adapter
+                    .sendToGui({ command: 'cameraEvent', cameraEvent: event })
+                    .catch(error => this.#adapter.log.debug(`Error sending a camera event to the GUI: ${error}`)),
+        });
+        try {
+            await service.initialize();
+            this.#cameraService = service;
+        } catch (error) {
+            this.#adapter.log.warn(`Camera live view is not available: ${inspect(error, { depth: 10 })}`);
+        }
+    }
+
+    /**
+     * Handles a `controllerCamera*` message of the admin GUI. These bypass the controller action queue: a live view
+     * sends its ICE candidates while its start is still running.
+     */
+    async handleCameraMessage(command: CameraMessageCommand, message: unknown): Promise<MessageResponse> {
+        const service = this.#cameraService;
+        if (service === undefined) {
+            return { error: 'Camera support is not available. Is the controller running?' };
+        }
+        return service.handleMessage(command, message);
+    }
+
+    /** Takes a snapshot of a camera endpoint of a paired node, for its snapshot state. */
+    async captureCameraSnapshot(nodeId: NodeId, endpointId: EndpointNumber): Promise<SnapshotResult> {
+        const service = this.#cameraService;
+        if (service === undefined) {
+            throw new Error('Camera support is not available. Is the controller running?');
+        }
+        return service.snapshot(nodeId, endpointId);
+    }
+
+    /** Ends the camera live views of one admin page (`owner`). */
+    async releaseCameraSessions(owner: string): Promise<void> {
+        await this.#cameraService?.releaseSessions(owner);
     }
 
     #startTimeSync(): void {
@@ -2158,7 +2277,7 @@ class Controller implements GeneralNode {
         // can outlast the adapter's stopTimeout, so shutdown never waits for them longer than this. Adapter
         // timers are unavailable during unload, hence the matter.js one.
         const stopWithin = async (name: string, work: Promise<void>): Promise<void> => {
-            const timeout = Time.sleep(`${name}-shutdown`, Seconds(2));
+            const timeout = Time.sleep(`${name}-shutdown`, SHUTDOWN_STEP_BUDGET);
             try {
                 await Promise.race([work, timeout]);
             } finally {
@@ -2243,6 +2362,17 @@ class Controller implements GeneralNode {
                     }
                 },
             },
+            // Before the nodes go; a camera whose EndSession misses the budget keeps the session until its own timeout
+            {
+                what: 'camera sessions',
+                run: async () => {
+                    const service = this.#cameraService;
+                    this.#cameraService = undefined;
+                    if (service) {
+                        await stopWithin('camera-sessions', service.close());
+                    }
+                },
+            },
             {
                 what: 'nodes',
                 run: async () => {
@@ -2263,6 +2393,7 @@ class Controller implements GeneralNode {
                     const serverNode = this.#serverNode;
                     this.#serverNode = undefined;
                     this.#otaProvider = undefined;
+                    this.#cameraRequestor = undefined;
                     await serverNode?.close();
                 },
             },
@@ -2329,6 +2460,7 @@ class Controller implements GeneralNode {
                 // Runs also when the delete failed, so the timers and ioBroker objects do not outlive the node
                 this.#unregisterNodeFromTimeSync(removedNodeId);
                 this.#unregisterNodeFromThreadPolling(removedNodeId);
+                this.#cameraService?.nodeRemoved(removedNodeId);
                 await this.#nodes.get(nodeId)?.destroy();
                 this.#nodes.delete(nodeId);
             }

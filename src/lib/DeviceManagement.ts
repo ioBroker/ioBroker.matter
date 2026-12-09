@@ -24,7 +24,7 @@ import { SpecificationVersion } from '@matter/main/types';
 import { ClientNodePhysicalProperties, CommissioningClient, isObject } from '@matter/main';
 import { BasicInformationClient } from '@matter/main/behaviors';
 import { PeerAddress } from '@matter/main/protocol';
-import { ICD_LIT_ICON } from './icons';
+import { CAMERA_ICON, ICD_LIT_ICON } from './icons';
 import { formatDuration, formatDurationPerLanguage, icdWaitingLabel, icdWakeInstructionText } from '../matter/icdUtils';
 import { IcdMultiAdminConflictError, type IcdForeignAdmin, type NodeIcdManager } from '../matter/NodeIcdManager';
 import { VendorIds } from './vendorIDs';
@@ -415,6 +415,16 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
                 description: this.#adapter.getText('Identify this device'),
                 handler: (id, context) => this.#handleIdentifyDevice(device, context),
                 timeout: 10_000,
+            });
+        }
+
+        const camera = device.cameraSupport;
+        if (camera !== undefined && nodeConnected) {
+            data.actions!.push({
+                id: 'cameraView',
+                icon: CAMERA_ICON,
+                description: this.#adapter.getText(camera.liveView ? 'Show the live view' : 'Take a snapshot'),
+                handler: (id, context) => this.#handleCameraView(device, nodeId, camera, context),
             });
         }
 
@@ -1337,6 +1347,33 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         this.adapter.log.info(`Configure device ${device.name}`);
 
         return await this.#handleConfigureNodeOrDevice('Configure device', device.baseId, context, device);
+    }
+
+    /**
+     * The live view runs in the admin page: the browser is the WebRTC peer of the camera. The action only asks the
+     * page to open its camera dialog.
+     */
+    async #handleCameraView(
+        device: GenericDeviceToIoBroker,
+        nodeId: string,
+        camera: { liveView: boolean; snapshot: boolean },
+        context: ActionContext,
+    ): Promise<{ refresh: DeviceRefresh }> {
+        if (!this.#adapter.shouldSendToGui) {
+            await context.showMessage(this.#adapter.t('Open the Matter adapter settings to see the camera.'));
+            return { refresh: 'none' };
+        }
+        await this.#adapter.sendToGui({
+            command: 'cameraView',
+            camera: {
+                nodeId,
+                endpointId: device.number,
+                name: device.name,
+                liveView: camera.liveView,
+                snapshot: camera.snapshot,
+            },
+        });
+        return { refresh: 'none' };
     }
 
     async #handleIdentifyDevice(

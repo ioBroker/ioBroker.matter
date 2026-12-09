@@ -38,6 +38,8 @@ import ControllerTab from './Tabs/Controller';
 import DevicesTab from './Tabs/Devices';
 import OptionsTab from './Tabs/Options';
 import WelcomeDialog from './components/WelcomeDialog';
+import CameraDialog, { type CameraViewRequest } from './components/camera/CameraDialog';
+import { CameraClient, newCameraOwner } from './components/camera/CameraClient';
 
 import type {
     CommissioningInfo,
@@ -122,10 +124,19 @@ interface AppState extends GenericAppState {
     cancelUpdateInfo: boolean;
     updateSuccessInfo: boolean;
     updateFailedInfo: boolean;
+    /** The camera whose view is open */
+    cameraView: CameraViewRequest | null;
 }
 
 class App extends GenericApp<GenericAppProps, AppState> {
     private configHandler: ConfigHandler | null = null;
+
+    /** Names this page's camera sessions; the backend ends them when the page's subscription goes away */
+    private readonly cameraOwner = newCameraOwner();
+
+    private cameraClient: CameraClient | null = null;
+
+    private cameraStreamActive = false;
 
     private intervalSubscribe: ReturnType<typeof setInterval> | null = null;
 
@@ -195,6 +206,7 @@ class App extends GenericApp<GenericAppProps, AppState> {
             inProcessing: null,
             updatePassTrigger: 1,
             identifyUuids: [],
+            cameraView: null,
             localExpertMode: window.localStorage.getItem(`${this.adapterName}.${this.instance}.expertMode`) === 'true',
             cancelUpdateInfo: false,
             updateSuccessInfo: false,
@@ -266,12 +278,18 @@ class App extends GenericApp<GenericAppProps, AppState> {
         }
 
         void this.socket
-            .subscribeOnInstance(`matter.${this.instance}`, 'gui', null, this.onBackendUpdates)
+            .subscribeOnInstance(
+                `matter.${this.instance}`,
+                'gui',
+                { cameraOwner: this.cameraOwner },
+                this.onBackendUpdates,
+            )
             .then(this.onSubscribeToBackEndSubmitted)
             .catch(this.onSubscribeToBackEndFailed);
     }
 
     async onConnectionReady(): Promise<void> {
+        this.releasePreviousCameraOwner();
         this.configHandler && this.configHandler.destroy();
         this.configHandler = new ConfigHandler(this.instance, this.socket, this.onChanged, this.onCommissioningChanged);
         const matter = await this.configHandler.loadConfig();
@@ -437,6 +455,8 @@ class App extends GenericApp<GenericAppProps, AppState> {
             this.setState({ nodeStates });
         } else if (update.command === 'stopped') {
             // indication, that backend stopped
+            this.cameraStreamActive = false;
+            this.setState({ cameraView: null });
             if (this.refreshTimer) {
                 clearTimeout(this.refreshTimer);
             }
@@ -477,6 +497,25 @@ class App extends GenericApp<GenericAppProps, AppState> {
             } else {
                 console.warn('No identifyUuid');
             }
+        } else if (update.command === 'cameraView') {
+            // Every open admin page gets the request
+            const open = this.state.cameraView;
+            const other =
+                open !== null &&
+                update.camera !== undefined &&
+                (open.nodeId !== update.camera.nodeId || open.endpointId !== update.camera.endpointId);
+            if (update.camera && other && this.cameraStreamActive) {
+                // Only the page the user acted on says why nothing opens
+                if (document.hasFocus()) {
+                    this.showToast(I18n.t('Close the current live view first'));
+                }
+            } else if (update.camera) {
+                this.setState({ cameraView: update.camera });
+            }
+        } else if (update.command === 'cameraEvent') {
+            if (update.cameraEvent) {
+                this.cameraClient?.dispatch(update.cameraEvent);
+            }
         } else if (update.command === 'updateSuccess') {
             this.setState({ updateSuccessInfo: true });
         } else if (update.command === 'updateFailed') {
@@ -507,7 +546,74 @@ class App extends GenericApp<GenericAppProps, AppState> {
         }
     };
 
+    private get cameraOwnerKey(): string {
+        return `matter.${this.instance}.cameraOwner`;
+    }
+
+    /**
+     * A reloaded page gets a new owner id. The old page's `pagehide` release may not have reached the backend, and
+     * otherwise its sessions end only after its socket closed and the backend's grace period passed. The old id is
+     * stored only by `pagehide`, so a duplicated live tab copies nothing.
+     */
+    private releasePreviousCameraOwner(): void {
+        try {
+            const previous = window.sessionStorage.getItem(this.cameraOwnerKey);
+            window.sessionStorage.removeItem(this.cameraOwnerKey);
+            if (previous && previous !== this.cameraOwner) {
+                new CameraClient(this.socket, this.instance, previous).releaseAll();
+            }
+        } catch (error) {
+            console.warn('[camera] session storage is not available', error);
+        }
+    }
+
+    componentDidMount(): void {
+        super.componentDidMount();
+        window.addEventListener('pagehide', this.onPageHide);
+        window.addEventListener('pageshow', this.onPageShow);
+        this.socket.registerConnectionHandler(this.onSocketConnection);
+    }
+
+    /** The socket client does not renew instance subscriptions; the backend keeps camera sessions only briefly. */
+    onSocketConnection = (connected: boolean): void => {
+        if (connected && this.state.ready && this.state.alive) {
+            this.refreshBackendSubscription();
+        }
+    };
+
+    /** A closed or reloaded page runs no unmount; its subscription ending also ends the sessions, later. */
+    onPageHide = (): void => {
+        this.cameraClient?.releaseAll();
+        try {
+            window.sessionStorage.setItem(this.cameraOwnerKey, this.cameraOwner);
+        } catch {
+            // the next load then relies on the backend's release
+        }
+    };
+
+    /**
+     * A page restored from the back-forward cache is live again, and its id must not be copied to a new tab. A normal
+     * load also fires `pageshow`, usually before the socket connects, and must leave the id to
+     * {@link releasePreviousCameraOwner}.
+     */
+    onPageShow = (event: PageTransitionEvent): void => {
+        if (!event.persisted) {
+            return;
+        }
+        try {
+            // Another page of this tab may have stored its own id since, which the next load still has to release
+            if (window.sessionStorage.getItem(this.cameraOwnerKey) === this.cameraOwner) {
+                window.sessionStorage.removeItem(this.cameraOwnerKey);
+            }
+        } catch {
+            // nothing stored
+        }
+    };
+
     async componentWillUnmount(): Promise<void> {
+        window.removeEventListener('pagehide', this.onPageHide);
+        window.removeEventListener('pageshow', this.onPageShow);
+        this.socket.unregisterConnectionHandler(this.onSocketConnection);
         window.alert = this.alert as (_message?: any) => void;
         this.alert = null;
         if (this.intervalSubscribe) {
@@ -904,6 +1010,29 @@ class App extends GenericApp<GenericAppProps, AppState> {
         );
     }
 
+    renderCameraDialog(): React.JSX.Element | null {
+        const camera = this.state.cameraView;
+        if (!camera) {
+            return null;
+        }
+        this.cameraClient ||= new CameraClient(this.socket, this.instance, this.cameraOwner);
+        return (
+            <CameraDialog
+                // A new camera gets a new dialog, with a stream of its own
+                key={`${camera.nodeId}-${camera.endpointId}`}
+                client={this.cameraClient}
+                camera={camera}
+                onClose={() => {
+                    this.cameraStreamActive = false;
+                    this.setState({ cameraView: null });
+                }}
+                onStreamActiveChange={active => {
+                    this.cameraStreamActive = active;
+                }}
+            />
+        );
+    }
+
     renderIdentifyToast(): React.JSX.Element[] | null {
         if (!this.state.identifyUuids.length) {
             return null;
@@ -1002,6 +1131,7 @@ class App extends GenericApp<GenericAppProps, AppState> {
                 <ThemeProvider theme={this.state.theme}>
                     {this.renderToast()}
                     {this.renderIdentifyToast()}
+                    {this.renderCameraDialog()}
                     {this.renderProgressDialog()}
                     {this.renderCancelUpdateInfoDialog()}
                     {this.renderUpdateSuccessDialog()}

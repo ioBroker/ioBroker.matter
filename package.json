@@ -34,7 +34,8 @@
         "@matter/nodejs": "0.18.2-alpha.0-20261204-cadd436a9",
         "@matter/thread-br-client": "0.18.2-alpha.0-20261204-cadd436a9",
         "axios": "^1.21.1",
-        "jsonwebtoken": "^9.0.3"
+        "jsonwebtoken": "^9.0.3",
+        "sdp-transform": "^3.0.0"
     },
     "devDependencies": {
         "@alcalzone/release-script": "^5.2.1",
@@ -50,6 +51,7 @@
         "@tsconfig/node22": "^22.0.7",
         "@types/jsonwebtoken": "^9.0.10",
         "@types/node": "^22.20.7",
+        "@types/sdp-transform": "^3.0.0",
         "colorette": "^2.0.20",
         "cross-env": "^10.1.0",
         "esbuild": "^0.28.2",

@@ -7,6 +7,7 @@ import React, { Component } from 'react';
 import {
     Box,
     Button,
+    ButtonBase,
     Checkbox,
     Chip,
     CircularProgress,
@@ -143,7 +144,6 @@ export default class CameraDialog extends Component<CameraDialogProps, CameraDia
             video: () => this.videoRef.current,
             onStateChange: (state, errorMessage) => this.onStreamState(state, errorMessage),
             onTalkChange: () => this.onTalkChange(),
-            onConnectionStateChange: state => this.onConnectionState(state),
         });
     }
 
@@ -202,25 +202,6 @@ export default class CameraDialog extends Component<CameraDialogProps, CameraDia
             state.muted = false;
         }
         this.update(state);
-    }
-
-    /**
-     * `failed`: ICE never connected (the camera is not reachable from this browser), or the backend ended the session
-     * while this page missed the event, e.g. during a reconnect. Reported like a failed start.
-     */
-    private onConnectionState(state: RTCPeerConnectionState): void {
-        if (state !== 'failed') {
-            return;
-        }
-        this.stream
-            .stop()
-            .catch(error => console.warn('[camera] stopping the failed stream failed', error))
-            .finally(() =>
-                this.onStreamState(
-                    'error',
-                    I18n.t('The connection to the camera failed. Is the camera reachable from this browser?'),
-                ),
-            );
     }
 
     private onTalkChange(): void {
@@ -499,17 +480,21 @@ export default class CameraDialog extends Component<CameraDialogProps, CameraDia
                                     backgroundColor: '#000',
                                 }}
                             >
-                                <img
-                                    src={this.state.snapshotDataUri}
-                                    alt={I18n.t('Snapshot')}
+                                <ButtonBase
+                                    sx={{ width: '100%', display: 'block' }}
                                     title={
                                         this.state.snapshotSize
                                             ? `${I18n.t('Click to download')} (${this.state.snapshotSize.width}×${this.state.snapshotSize.height})`
                                             : I18n.t('Click to download')
                                     }
-                                    style={{ width: '100%', display: 'block', cursor: 'pointer' }}
                                     onClick={this.onDownloadSnapshot}
-                                />
+                                >
+                                    <img
+                                        src={this.state.snapshotDataUri}
+                                        alt={I18n.t('Snapshot')}
+                                        style={{ width: '100%', display: 'block' }}
+                                    />
+                                </ButtonBase>
                                 <IconButton
                                     size="small"
                                     sx={{ position: 'absolute', top: 2, right: 2, color: '#fff' }}

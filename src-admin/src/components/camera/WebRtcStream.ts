@@ -97,8 +97,6 @@ export interface WebRtcStreamOptions {
     onStateChange: (state: StreamState, errorMessage: string | null) => void;
     /** Talking became available or unavailable, or started or stopped. */
     onTalkChange: () => void;
-    /** The adapter's hook: the peer connection of the current start changed its `connectionState`. */
-    onConnectionStateChange?: (state: RTCPeerConnectionState) => void;
 }
 
 /** The live view and the snapshots of one camera endpoint. */
@@ -333,8 +331,14 @@ export class WebRtcStream {
             };
             pc.onconnectionstatechange = () => {
                 console.log('[camera] connectionState ->', pc.connectionState);
-                if (this.#attempt === attempt) {
-                    this.#options.onConnectionStateChange?.(pc.connectionState);
+                // ICE never connected, or the backend ended the session while this page missed the event
+                if (pc.connectionState === 'failed') {
+                    const failure = new Error(
+                        I18n.t('The connection to the camera failed. Is the camera reachable from this browser?'),
+                    );
+                    this.#fail(attempt, 'connection failed', failure).catch(error =>
+                        console.warn('[camera] stopping the failed stream failed', error),
+                    );
                 }
             };
             pc.ontrack = ev => {

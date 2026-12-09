@@ -1,5 +1,12 @@
 import ChannelDetector from '@iobroker/type-detector';
-import { createPromise, NodeConnectionState, ObserverGroup, type ClientNode, type Endpoint } from '@matter/main';
+import {
+    createPromise,
+    EndpointNumber,
+    NodeConnectionState,
+    ObserverGroup,
+    type ClientNode,
+    type Endpoint,
+} from '@matter/main';
 import {
     CameraAvSettingsUserLevelManagementClient,
     CameraAvStreamManagementClient,
@@ -8,6 +15,7 @@ import {
     ZoneManagementClient,
 } from '@matter/main/behaviors';
 import {
+    BasicInformation,
     CameraAvSettingsUserLevelManagement,
     CameraAvStreamManagement,
     OccupancySensing,
@@ -195,9 +203,10 @@ async function ensureFileStorage(adapter: MatterAdapter): Promise<void> {
  * After each write from ioBroker the state shows the value of the camera with ack: an accepted change through the
  * report of the camera, any other attempt (an invalid value, no change, refused) at once.
  *
- * Zone motion starts false, as zones report only changes, and is reset when the node is offline (Disconnected or
- * WaitingForDeviceDiscovery). matter.js replays the events missed while offline, but only those still in the
- * camera's event buffer, which a reboot clears. A zone that stays triggered across an offline time reads false until
+ * Zone motion starts false, as zones report only changes. It is reset when the node is offline (Disconnected or
+ * WaitingForDeviceDiscovery) and when the camera reports its StartUp event. matter.js replays the events missed while
+ * offline, but only those still in the camera's event buffer, which a reboot clears. A reboot can also pass only
+ * through Reconnecting, so StartUp is the signal for it. A zone that stays triggered across a reset reads false until
  * its next ZoneTriggered event.
  */
 export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord> {
@@ -209,6 +218,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     #motionFromOccupancy = false;
     #presetIds = new Array<number>();
     #destroyed = false;
+    #snapshotQueue = Promise.resolve();
     #pendingPtz: CameraAvSettingsUserLevelManagement.Mptz = {};
     #ptzMove?: {
         timer: ioBroker.Timeout | null | undefined;
@@ -529,6 +539,12 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
                 );
             }
         });
+        this.registerHandlerForEvent({
+            endpointId: EndpointNumber(0),
+            clusterId: BasicInformation.id,
+            eventName: 'startUp',
+            handler: () => this.#clearZones(),
+        });
     }
 
     async #zoneChanged(zoneId: number | undefined, triggered: boolean): Promise<void> {
@@ -593,11 +609,20 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
      * Takes a snapshot, stores it as `cameras/<node>-<endpoint>.jpg` or `.heic`, as the camera encodes it, in the files
      * of the adapter instance and sets the URL state to it. The file of the other format is deleted, so only the last
      * snapshot remains. The URL carries the time of the snapshot, so that an image widget loads the new picture.
+     *
+     * Snapshots of one camera run one after another: two overlapping snapshots in different formats would each delete
+     * the file of the other. Never rejects; a failure is logged.
      */
-    async takeSnapshot(): Promise<void> {
-        const nodeId = this.node.state.commissioning.peerAddress?.nodeId;
-        const controller = this.#adapter.controllerNode;
+    takeSnapshot(): Promise<void> {
+        const snapshot = this.#snapshotQueue.then(() => this.#takeSnapshot());
+        this.#snapshotQueue = snapshot;
+        return snapshot;
+    }
+
+    async #takeSnapshot(): Promise<void> {
         try {
+            const nodeId = this.node.state.commissioning.peerAddress?.nodeId;
+            const controller = this.#adapter.controllerNode;
             if (nodeId === undefined || controller === undefined) {
                 throw new Error('the controller is not running');
             }

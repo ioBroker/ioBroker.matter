@@ -25,6 +25,7 @@ import { MockControllerAdapter } from './helpers/mockControllerAdapter';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
 import { getIoBrokerDeviceStates, type DetectionObjectProvider } from '../src/lib/deviceDetection';
 import ioBrokerDeviceFabric from '../src/matter/to-iobroker/ioBrokerFactory';
+import { CameraToIoBroker } from '../src/matter/to-iobroker/CameraToIoBroker';
 import type { GenericDeviceToIoBroker } from '../src/matter/to-iobroker/GenericDeviceToIoBroker';
 
 /**
@@ -43,6 +44,7 @@ const CAMERA_AV_STREAM_MANAGEMENT = 0x551;
 const CAMERA_AV_SETTINGS = 0x552;
 const ZONE_MANAGEMENT = 0x550;
 const SWITCH = 0x3b;
+const BASIC_INFORMATION = 0x28;
 const OCCUPANCY_SENSING = 0x406;
 
 function descriptor(deviceType: number, serverList: number[]): Record<string, SupportedStorageTypes> {
@@ -483,9 +485,10 @@ const trigger = (
     eventId: number,
     eventName: string,
     data: unknown,
+    endpointId = 1,
 ): Promise<void> =>
     device.handleTriggeredEvent({
-        endpointId: EndpointNumber(1),
+        endpointId: EndpointNumber(endpointId),
         clusterId: ClusterId(clusterId),
         eventId: EventId(eventId),
         eventName,
@@ -710,6 +713,17 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
         }).timeout(20000);
     }
 
+    it('resets motion when the camera reports that it started up', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
+            await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { zone: 1, reason: 0 });
+            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(true);
+
+            await trigger(device, BASIC_INFORMATION, 0, 'startUp', { softwareVersion: 1 }, 0);
+            expect(adapter.valueOf(BASE_ID, 'zone1')).to.equal(false);
+            expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
+        });
+    }).timeout(20000);
+
     it('ignores a zone event without a zone', async () => {
         await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
             await trigger(device, ZONE_MANAGEMENT, 0, 'zoneTriggered', { reason: 0 });
@@ -878,6 +892,27 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
             await write(adapter, 'snapshot', true);
             expect([...adapter.files.keys()]).to.deep.equal([`matter.0/cameras/${NODE_ID}-1.heic`]);
             expect(adapter.valueOf(BASE_ID, 'URL')).to.match(/\.heic\?ts=\d+$/);
+        });
+    }).timeout(20000);
+
+    it('takes overlapping snapshots one after another', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
+            if (!(device instanceof CameraToIoBroker)) {
+                throw new Error('not mapped as a camera');
+            }
+            const controller = adapter.controllerNode!;
+            const capture = controller.captureCameraSnapshot;
+            let running = 0;
+            let mostRunning = 0;
+            controller.captureCameraSnapshot = async (nodeId, endpointId) => {
+                mostRunning = Math.max(mostRunning, ++running);
+                await settle();
+                running--;
+                return capture(nodeId, endpointId);
+            };
+            await Promise.all([device.takeSnapshot(), device.takeSnapshot()]);
+            expect(adapter.snapshotCalls).to.have.length(2);
+            expect(mostRunning).to.equal(1);
         });
     }).timeout(20000);
 

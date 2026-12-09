@@ -6,6 +6,7 @@ import { PropertyType } from '../../lib/devices/DeviceStateObject';
 import type { DetectedDevice, DeviceOptions } from '../../lib/devices/GenericDevice';
 import { ButtonSensor } from '../../lib/devices/ButtonSensor';
 import { Socket } from '../../lib/devices/Socket';
+import type { DecodedEventData } from '@matter/main/protocol';
 import { GenericDeviceToIoBroker } from './GenericDeviceToIoBroker';
 import type { MatterAdapter } from '../../main';
 
@@ -59,15 +60,14 @@ export class GenericSwitchToIoBroker extends GenericDeviceToIoBroker {
             attributeName: 'currentPosition',
             convertValue: value => value !== 0,
         });*/
+        const features = this.appEndpoint.behaviors.typeFor(SwitchClient)?.features;
         // Move to event for now
         this.enableDeviceTypeStateForEvent(PropertyType.Press, {
             endpointId: this.appEndpoint.number,
             clusterId: Switch.id,
-            eventName: 'initialPress',
-            convertValue: () => true,
+            ...shortPressEvent(features),
         });
 
-        const features = this.appEndpoint.behaviors.typeFor(SwitchClient)?.features;
         if (features?.momentarySwitchLongPress) {
             this.enableDeviceTypeStateForEvent(PropertyType.PressLong, {
                 endpointId: this.appEndpoint.number,
@@ -99,4 +99,25 @@ export class GenericSwitchToIoBroker extends GenericDeviceToIoBroker {
     get ioBrokerDevice(): ButtonSensor | Socket {
         return this.#ioBrokerDevice;
     }
+}
+
+/**
+ * The event that ends a short press, which is what PRESS reports. Without long-press detection every press is short,
+ * so InitialPress reports it at once. With it, InitialPress also starts every long press (Matter 1.6 spec 1.13.7.1),
+ * so PRESS waits for ShortRelease. An ActionSwitch sends no ShortRelease (spec 1.13.8.2); its MultiPressComplete
+ * follows short presses only, and a count of 0 is an aborted press.
+ */
+function shortPressEvent(
+    features: { momentarySwitchLongPress?: boolean; momentarySwitchRelease?: boolean; actionSwitch?: boolean } = {},
+): { eventName: string; convertValue: (property: PropertyType, event: DecodedEventData<any>) => true | undefined } {
+    if (features.momentarySwitchLongPress && features.actionSwitch) {
+        return {
+            eventName: 'multiPressComplete',
+            convertValue: (_property, event) => (event.data?.totalNumberOfPressesCounted > 0 ? true : undefined),
+        };
+    }
+    if (features.momentarySwitchLongPress && features.momentarySwitchRelease) {
+        return { eventName: 'shortRelease', convertValue: () => true };
+    }
+    return { eventName: 'initialPress', convertValue: () => true };
 }

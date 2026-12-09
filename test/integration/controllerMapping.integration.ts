@@ -581,8 +581,8 @@ describe('Matter -> ioBroker controller mapping', function () {
 
         it('delivers an event to the mapping and the raw state under its camelCase name', async () => {
             const button = bridgedEndpoint('genericswitch');
-            const initialPress = [...SwitchClient.schema.events].find(event => event.name === 'InitialPress');
-            expect(initialPress, 'the Switch schema has no InitialPress event').to.not.equal(undefined);
+            const shortRelease = [...SwitchClient.schema.events].find(event => event.name === 'ShortRelease');
+            expect(shortRelease, 'the Switch schema has no ShortRelease event').to.not.equal(undefined);
 
             // The fixture cannot be told to press its button, so this hands the handler the occurrence matter.js
             // would report for one.
@@ -590,19 +590,19 @@ describe('Matter -> ioBroker controller mapping', function () {
                 kind: 'event',
                 endpoint: button,
                 behavior: SwitchClient,
-                event: initialPress!,
+                event: shortRelease!,
                 number: EventNumber(1),
                 timestamp: Timestamp(0),
                 timestampKind: 'epoch',
                 priority: Priority.Info,
-                payload: { newPosition: 1 },
+                payload: { previousPosition: 1 },
             });
 
             const base = deviceObjectId(button.number);
             expect(adapter.valueOf(base, 'PRESS'), 'press not delivered').to.equal(true);
             const raw = adapter.valueOf(
                 base,
-                `data.${button.number}.${toHex(SwitchClient.cluster.id)}.events.initialPress`,
+                `data.${button.number}.${toHex(SwitchClient.cluster.id)}.events.shortRelease`,
             );
             expect(raw, 'raw event state not written').to.be.a('string');
         });

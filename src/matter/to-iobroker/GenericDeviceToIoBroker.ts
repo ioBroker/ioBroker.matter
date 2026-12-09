@@ -93,6 +93,10 @@ function eventPathToString(path: { endpointId: EndpointNumber; clusterId: Cluste
     return `E:${path.endpointId}-${path.clusterId}-${path.eventName}`;
 }
 
+function eventPropertyKey(pathId: string, property: PropertyType): string {
+    return `${pathId}|${property}`;
+}
+
 /** Base class to map an ioBroker device to a matter device. */
 export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = EmptyCustomStates> {
     readonly #adapter: MatterAdapter;
@@ -107,7 +111,8 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
     readonly deviceType: string;
     readonly #deviceOptions: DeviceOptions;
     #enabledAttributeProperties = new Map<PropertyType, EnabledAttributeProperty>();
-    #enabledEventProperties = new Map<PropertyType, EnabledEventProperty[]>();
+    /** Keyed by event path and property, so an event runs only the converters registered for it. */
+    #enabledEventProperties = new Map<string, EnabledEventProperty[]>();
     /**
      * Several properties may read one Matter attribute - an X and its X_ACTUAL, or a device type deriving two of its
      * states from one value - so a path carries every mapping registered for it, in registration order.
@@ -472,8 +477,10 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             stateData.id = `${this.baseId}.`;
         }
         this.#deviceOptions.additionalStateData![type] = stateData;
-        this.#addMatterMapping(eventPathToString({ endpointId, clusterId, eventName }), type);
-        const knownEvents = this.#enabledEventProperties.get(type) ?? [];
+        const pathId = eventPathToString({ endpointId, clusterId, eventName });
+        this.#addMatterMapping(pathId, type);
+        const key = eventPropertyKey(pathId, type);
+        const knownEvents = this.#enabledEventProperties.get(key) ?? [];
         knownEvents.push({
             type: 'event',
             endpointId,
@@ -482,7 +489,7 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             eventName,
             convertValue,
         });
-        this.#enabledEventProperties.set(type, knownEvents);
+        this.#enabledEventProperties.set(key, knownEvents);
     }
 
     /**
@@ -691,7 +698,7 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
                 }
                 continue;
             }
-            const propertyHandlers = this.#enabledEventProperties.get(pathProperty);
+            const propertyHandlers = this.#enabledEventProperties.get(eventPropertyKey(pathId, pathProperty));
             if (propertyHandlers === undefined) {
                 continue;
             }

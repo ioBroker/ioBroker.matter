@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import {
     ClusterId,
+    type ClientNode,
     ControllerBehavior,
     EndpointNumber,
     EventId,
@@ -15,8 +16,12 @@ import { FabricAuthority } from '@matter/main/protocol';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
 import { MockControllerAdapter } from './helpers/mockControllerAdapter';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
+import type { MatterAdapter } from '../src/main';
+import { PropertyType } from '../src/lib/devices/DeviceStateObject';
+import type { DeviceOptions } from '../src/lib/devices/GenericDevice';
 import ioBrokerDeviceFabric from '../src/matter/to-iobroker/ioBrokerFactory';
 import type { GenericDeviceToIoBroker } from '../src/matter/to-iobroker/GenericDeviceToIoBroker';
+import { GenericSwitchToIoBroker } from '../src/matter/to-iobroker/GenericSwitchToIoBroker';
 
 /**
  * Drives Switch events of a momentary Generic Switch through `GenericDeviceToIoBroker.handleTriggeredEvent`. The peer
@@ -122,9 +127,51 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
     });
 }
 
+/** A switch whose PRESS_LONG has a second event source, LongRelease. */
+class TwoSourceSwitchToIoBroker extends GenericSwitchToIoBroker {
+    protected override enableMomentarySwitchDeviceTypeStates(): DeviceOptions {
+        this.enableDeviceTypeStateForEvent(PropertyType.PressLong, {
+            endpointId: EndpointNumber(1),
+            clusterId: ClusterId(SWITCH),
+            eventName: 'longRelease',
+            convertValue: () => true,
+        });
+        return super.enableMomentarySwitchDeviceTypeStates();
+    }
+}
+
+type MapSwitch = (peer: ClientNode, adapter: MockControllerAdapter) => Promise<GenericDeviceToIoBroker>;
+
+const mapByFactory: MapSwitch = (peer, adapter) =>
+    ioBrokerDeviceFabric(
+        peer,
+        peer.endpoints.for(1),
+        peer,
+        adapter as unknown as ioBroker.Adapter,
+        BASE_ID,
+        'controller.node.info.connection',
+        'switch',
+    );
+
+const mapWithTwoSources: MapSwitch = async (peer, adapter) => {
+    const device = new TwoSourceSwitchToIoBroker(
+        peer,
+        peer.endpoints.for(1),
+        peer,
+        adapter as unknown as MatterAdapter,
+        BASE_ID,
+        'GenericSwitch',
+        'controller.node.info.connection',
+        'switch',
+    );
+    await device.init();
+    return device;
+};
+
 async function withSwitch(
     features: SwitchFeatures,
     action: (device: GenericDeviceToIoBroker, adapter: MockControllerAdapter) => Promise<void>,
+    mapSwitch: MapSwitch = mapByFactory,
 ): Promise<void> {
     const environment = await createMatterTestEnvironment('generic-switch');
     const storage = environment.get(StorageService);
@@ -148,17 +195,8 @@ async function withSwitch(
     let device: GenericDeviceToIoBroker | undefined;
     try {
         const [peer] = [...controller.peers];
-        const endpoint = peer.endpoints.for(1);
         await adapter.extendObjectAsync(BASE_ID, { type: 'device', common: { name: 'switch' }, native: {} });
-        device = await ioBrokerDeviceFabric(
-            peer,
-            endpoint,
-            peer,
-            adapter as unknown as ioBroker.Adapter,
-            BASE_ID,
-            'controller.node.info.connection',
-            'switch',
-        );
+        device = await mapSwitch(peer, adapter);
         await action(device, adapter);
     } finally {
         await device?.destroy();
@@ -181,6 +219,19 @@ const trigger = (device: GenericDeviceToIoBroker, eventName: keyof typeof EVENT_
 const press = (adapter: MockControllerAdapter): ioBroker.StateValue | undefined =>
     adapter.states.get(`${BASE_ID}.PRESS`)?.val;
 
+/** Counts the writes of one state from now on. */
+function countWrites(adapter: MockControllerAdapter, name: string): { count: number } {
+    const counter = { count: 0 };
+    const write = adapter.setForeignStateAsync.bind(adapter);
+    adapter.setForeignStateAsync = (id, value, ack) => {
+        if (id.endsWith(`${BASE_ID}.${name}`)) {
+            counter.count++;
+        }
+        return write(id, value, ack);
+    };
+    return counter;
+}
+
 describe('GenericSwitchToIoBroker (controller: Switch events to PRESS and PRESS_LONG)', () => {
     it('reports PRESS at InitialPress for a switch without long-press detection', async () => {
         await withSwitch({}, async (device, adapter) => {
@@ -199,15 +250,55 @@ describe('GenericSwitchToIoBroker (controller: Switch events to PRESS and PRESS_
 
     it('reports a long press only as PRESS_LONG and a short press as PRESS at ShortRelease', async () => {
         await withSwitch({ momentarySwitchRelease: true, momentarySwitchLongPress: true }, async (device, adapter) => {
+            const pressLongWrites = countWrites(adapter, 'PRESS_LONG');
             await trigger(device, 'initialPress', { newPosition: 1 });
             await trigger(device, 'longPress', { newPosition: 1 });
             expect(adapter.states.get(`${BASE_ID}.PRESS_LONG`)?.val).to.equal(true);
             await trigger(device, 'longRelease', { previousPosition: 1 });
             expect(press(adapter)).to.not.equal(true);
+            expect(pressLongWrites.count, 'PRESS_LONG writes per long press').to.equal(1);
 
             await trigger(device, 'initialPress', { newPosition: 1 });
             expect(press(adapter)).to.not.equal(true);
             await trigger(device, 'shortRelease', { previousPosition: 1 });
+            expect(press(adapter)).to.equal(true);
+        });
+    }).timeout(20000);
+
+    it('runs only the converters of the event that arrived when a state has several event sources', async () => {
+        await withSwitch(
+            { momentarySwitchRelease: true, momentarySwitchLongPress: true },
+            async (device, adapter) => {
+                const pressLongWrites = countWrites(adapter, 'PRESS_LONG');
+                await trigger(device, 'longPress', { newPosition: 1 });
+                expect(pressLongWrites.count).to.equal(1);
+                await trigger(device, 'longRelease', { previousPosition: 1 });
+                expect(pressLongWrites.count).to.equal(2);
+            },
+            mapWithTwoSources,
+        );
+    }).timeout(20000);
+
+    it('reports PRESS of a multi-press switch once per completed action, not at its releases', async () => {
+        await withSwitch(
+            { momentarySwitchRelease: true, momentarySwitchLongPress: true, momentarySwitchMultiPress: true },
+            async (device, adapter) => {
+                const pressWrites = countWrites(adapter, 'PRESS');
+                for (let pressNumber = 0; pressNumber < 2; pressNumber++) {
+                    await trigger(device, 'initialPress', { newPosition: 1 });
+                    await trigger(device, 'shortRelease', { previousPosition: 1 });
+                }
+                expect(pressWrites.count).to.equal(0);
+                await trigger(device, 'multiPressComplete', { previousPosition: 1, totalNumberOfPressesCounted: 2 });
+                expect(press(adapter)).to.equal(true);
+                expect(pressWrites.count).to.equal(1);
+            },
+        );
+    }).timeout(20000);
+
+    it('reports PRESS at InitialPress for an action switch without long-press detection (characterization)', async () => {
+        await withSwitch({ momentarySwitchMultiPress: true, actionSwitch: true }, async (device, adapter) => {
+            await trigger(device, 'initialPress', { newPosition: 1 });
             expect(press(adapter)).to.equal(true);
         });
     }).timeout(20000);

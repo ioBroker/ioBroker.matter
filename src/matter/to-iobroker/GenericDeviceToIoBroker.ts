@@ -93,6 +93,15 @@ function eventPathToString(path: { endpointId: EndpointNumber; clusterId: Cluste
     return `E:${path.endpointId}-${path.clusterId}-${path.eventName}`;
 }
 
+/**
+ * The state property name matter.js uses for a manufacturer-specific attribute: its model name when a custom cluster
+ * definition knows the attribute, otherwise `attr$<hex id>`.
+ */
+function vendorAttributeName(clusterId: ClusterId | undefined, attributeId: AttributeId): string {
+    const model = clusterId === undefined ? undefined : Matter.clusters(clusterId)?.attributes(attributeId);
+    return model?.propertyName ?? `attr$${attributeId.toString(16)}`;
+}
+
 function eventPropertyKey(pathId: string, property: PropertyType): string {
     return `${pathId}|${property}`;
 }
@@ -337,7 +346,7 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
         const { endpointId, clusterId, matterValueChanged } = data;
         const attributeName =
             'vendorSpecificAttributeId' in data
-                ? `attr$${data.vendorSpecificAttributeId.toString(16)}`
+                ? vendorAttributeName(clusterId, data.vendorSpecificAttributeId)
                 : data.attributeName;
         if (attributeName !== undefined && !this.#attributeIsSupported(endpointId, clusterId, attributeName)) {
             return;
@@ -404,7 +413,7 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             let attributeId: AttributeId | undefined;
             const requestedAttributeName =
                 'vendorSpecificAttributeId' in data
-                    ? `attr$${data.vendorSpecificAttributeId.toString(16)}`
+                    ? vendorAttributeName(clusterId, data.vendorSpecificAttributeId)
                     : data.attributeName;
             let attributeName = Array.isArray(requestedAttributeName)
                 ? requestedAttributeName[0]
@@ -528,7 +537,7 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             let attributeId: AttributeId | undefined;
             const attributeName =
                 'vendorSpecificAttributeId' in data
-                    ? `attr$${data.vendorSpecificAttributeId.toString(16)}`
+                    ? vendorAttributeName(clusterId, data.vendorSpecificAttributeId)
                     : data.attributeName;
 
             if (endpointId !== undefined && clusterId !== undefined && attributeName !== undefined) {
@@ -1240,6 +1249,11 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
     ): string | undefined {
         const candidates = Array.isArray(attributeName) ? attributeName : [attributeName];
         return candidates.find(name => this.#attributeIsSupported(endpointId, clusterId, name));
+    }
+
+    /** Whether the endpoint has a client for the cluster, also one matter.js knows only by its id. */
+    protected hasCluster(endpointId: EndpointNumber, clusterId: ClusterId): boolean {
+        return this.#getClusterState(endpointId, clusterId) !== undefined;
     }
 
     #getClusterState(endpointId: EndpointNumber, clusterId: ClusterId): Record<string, any> | undefined {

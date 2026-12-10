@@ -1,3 +1,5 @@
+// Extends standard cluster models, which freeze on first use, so it must load before anything uses a cluster
+import './matter/custom-clusters/register';
 import axios from 'axios';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';

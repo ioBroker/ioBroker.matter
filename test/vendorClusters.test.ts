@@ -1,0 +1,234 @@
+import { expect } from 'chai';
+import {
+    AttributeId,
+    ClusterBehavior,
+    type ClientNode,
+    ClusterId,
+    ControllerBehavior,
+    EndpointNumber,
+    MockStorageService,
+    NodeId,
+    ServerNode,
+    StorageService,
+    type Environment,
+    type SupportedStorageTypes,
+} from '@matter/main';
+import { FabricAuthority } from '@matter/main/protocol';
+import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
+import { MockControllerAdapter } from './helpers/mockControllerAdapter';
+import { SubscribeManager } from '../src/lib/SubscribeManager';
+import type { MatterAdapter } from '../src/main';
+import { keepsHexAttributeStateId } from '../src/matter/customClusterIds';
+import { GeneralMatterNode } from '../src/matter/GeneralMatterNode';
+import ioBrokerDeviceFabric from '../src/matter/to-iobroker/ioBrokerFactory';
+import type { GenericDeviceToIoBroker } from '../src/matter/to-iobroker/GenericDeviceToIoBroker';
+
+/**
+ * Maps a plug that reports its power in the Eve vendor cluster, which the custom cluster definitions name. The peer is
+ * restored from storage, so no commissioning and no network is needed.
+ */
+
+type Store = Record<string, Record<string, SupportedStorageTypes>>;
+
+const NAMESPACE = 'controller';
+const FABRIC_LABEL = 'test-fabric';
+const PLUG_DEVICE_TYPE = 0x010a;
+const EVE_CLUSTER = 0x130afc01;
+const BASE_ID = 'controller.node.plug';
+const PEER_NODE_ID = 15398113178295236884n;
+
+function descriptor(
+    deviceType: number,
+    serverList: number[],
+    partsList: number[],
+): Record<string, SupportedStorageTypes> {
+    return {
+        '0': [{ deviceType, revision: 1 }],
+        '1': serverList,
+        '2': [],
+        '3': partsList,
+        '65528': [],
+        '65529': [],
+        '65531': [0, 1, 2, 3, 65528, 65529, 65531, 65532, 65533],
+        '65532': { tagList: false },
+        '65533': 2,
+        __version__: 1,
+    };
+}
+
+function seedEvePlug(store: Store, fabricIndex: number): void {
+    const root = 'nodes.peer1.endpoints.0';
+    store[`${root}.commissioning`] = {
+        peerAddress: { fabricIndex, nodeId: PEER_NODE_ID },
+        addresses: [{ ip: '127.0.0.1', port: 5540, type: 'udp' }],
+        fabricIndexOnPeer: 1,
+        deviceIdentifier: 'AAAAAAAAAAAAAAAA-BBBBBBBBBBBBBBBB._matter._tcp.local',
+        discoveredAt: 1767704480040,
+        ttl: 120000,
+    };
+    store[`${root}.29`] = descriptor(22, [29, 40], [1]);
+    store[`${root}.40`] = {
+        '0': 17,
+        '1': 'Test Vendor',
+        '2': 4442,
+        '3': 'Test Product',
+        '4': 67,
+        '5': '',
+        '65528': [],
+        '65529': [],
+        '65531': [0, 1, 2, 3, 4, 5, 65528, 65529, 65531, 65532, 65533],
+        '65532': {},
+        '65533': 2,
+        __version__: 2,
+    };
+    store['nodes.peer1.endpoints.1.29'] = descriptor(PLUG_DEVICE_TYPE, [29, 6, EVE_CLUSTER], []);
+    store['nodes.peer1.endpoints.1.6'] = {
+        '0': true,
+        '65528': [],
+        '65529': [0, 1, 2],
+        '65531': [0, 65528, 65529, 65531, 65532, 65533],
+        '65532': { lighting: false, deadFrontBehavior: false, offOnly: false },
+        '65533': 6,
+        __version__: 3,
+    };
+    store[`nodes.peer1.endpoints.1.${EVE_CLUSTER}`] = {
+        [0x130a0008]: 230.5, // Voltage
+        [0x130a0009]: 0.25, // Current
+        [0x130a000a]: 57.5, // Watt
+        [0x130a000b]: 3.75, // WattAccumulated
+        '65528': [],
+        '65529': [],
+        '65531': [0x130a0008, 0x130a0009, 0x130a000a, 0x130a000b, 65528, 65529, 65531, 65532, 65533],
+        '65532': {},
+        '65533': 1,
+        __version__: 4,
+    };
+}
+
+async function createControllerNode(environment: Environment): Promise<ServerNode> {
+    return ServerNode.create(ServerNode.RootEndpoint.with(ControllerBehavior), {
+        environment,
+        id: NAMESPACE,
+        commissioning: { enabled: false },
+        subscriptions: { persistenceEnabled: false },
+        controller: { adminFabricLabel: FABRIC_LABEL },
+    });
+}
+
+async function withEvePeer(action: (peer: ClientNode, adapter: MockControllerAdapter) => Promise<void>): Promise<void> {
+    const environment = await createMatterTestEnvironment('eve-plug');
+    const storage = environment.get(StorageService);
+    if (!(storage instanceof MockStorageService)) {
+        throw new Error('the test environment must keep its storage in memory');
+    }
+
+    const firstBoot = await createControllerNode(environment);
+    let fabricIndex: number;
+    try {
+        const fabricAuthority = await firstBoot.env.load(FabricAuthority);
+        fabricIndex = (await fabricAuthority.defaultFabric({ adminFabricLabel: FABRIC_LABEL })).fabricIndex;
+    } finally {
+        await firstBoot.close();
+    }
+    seedEvePlug(storage.store(NAMESPACE).data, fabricIndex);
+
+    const controller = await createControllerNode(environment);
+    const adapter = new MockControllerAdapter();
+    SubscribeManager.setAdapter(adapter as unknown as ioBroker.Adapter);
+    try {
+        const [peer] = [...controller.peers];
+        await action(peer, adapter);
+    } finally {
+        adapter.clearAllTimers();
+        SubscribeManager.subscribes.clear();
+        await controller.close();
+    }
+}
+
+async function withEvePlug(
+    action: (device: GenericDeviceToIoBroker, adapter: MockControllerAdapter) => Promise<void>,
+): Promise<void> {
+    await withEvePeer(async (peer, adapter) => {
+        await adapter.extendObjectAsync(BASE_ID, { type: 'device', common: { name: 'plug' }, native: {} });
+        const device = await ioBrokerDeviceFabric(
+            peer,
+            peer.endpoints.for(1),
+            peer,
+            adapter as unknown as ioBroker.Adapter,
+            BASE_ID,
+            'controller.node.info.connection',
+            'plug',
+        );
+        try {
+            await action(device, adapter);
+        } finally {
+            await device.destroy();
+        }
+    });
+}
+
+describe('Custom cluster definitions (controller: vendor clusters to ioBroker states)', () => {
+    it('maps the power of an Eve plug, whose cluster the definitions name', async () => {
+        await withEvePlug(async (device, adapter) => {
+            expect(adapter.valueOf(BASE_ID, 'ELECTRIC_POWER')).to.equal(57.5);
+            expect(adapter.valueOf(BASE_ID, 'CONSUMPTION')).to.equal(3.75);
+
+            await device.handleChangedAttribute({
+                endpointId: EndpointNumber(1),
+                clusterId: ClusterId(EVE_CLUSTER),
+                attributeId: AttributeId(0x130a000a),
+                attributeName: 'watt',
+                value: 60,
+            });
+            expect(adapter.valueOf(BASE_ID, 'ELECTRIC_POWER')).to.equal(60);
+        });
+    }).timeout(20000);
+
+    it('keeps the hex id for vendor attributes of standard clusters and for custom clusters in the standard range', () => {
+        expect(keepsHexAttributeStateId(0x0102, 0x15340001), 'WAGO attribute of WindowCovering').to.equal(true);
+        expect(keepsHexAttributeStateId(0x0b04, 0x0505), 'draft ElectricalMeasurement').to.equal(true);
+        expect(keepsHexAttributeStateId(0x0102, 0x0000), 'standard attribute').to.equal(false);
+    });
+
+    it('keeps the hex id in the object id of a vendor attribute and shows the attribute and cluster names', async () => {
+        await withEvePeer(async (peer, adapter) => {
+            const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+            const data = `controller.${PEER_NODE_ID}.OnOffPlugInUnit-1.data.1`;
+            await adapter.setObjectNotExists(`${data}.0x130afc01`, {
+                type: 'folder',
+                common: { name: 'Cluster_0x130afc01' },
+                native: {},
+            });
+            try {
+                await node.applyConfiguration(
+                    {
+                        nodeId: NodeId(PEER_NODE_ID),
+                        exposeMatterApplicationClusterData: true,
+                        exposeMatterSystemClusterData: false,
+                    },
+                    true,
+                );
+                expect(adapter.objects.get(`${data}.0x130afc01`)?.common.name, 'folder of an older version').to.equal(
+                    'EveCluster',
+                );
+                const watt = adapter.objects.get(`${data}.0x130afc01.attributes.0x130a000a`);
+                expect(watt?.common.name).to.equal('watt');
+                expect(adapter.states.get(`${data}.0x130afc01.attributes.0x130a000a`)?.val).to.equal(57.5);
+                expect(adapter.objects.has(`${data}.0x0006.attributes.onOff`)).to.equal(true);
+
+                const endpoint = peer.endpoints.for(1);
+                const eve = Object.values(endpoint.behaviors.supported).find(
+                    Type => ClusterBehavior.is(Type) && Type.cluster.id === EVE_CLUSTER,
+                );
+                if (eve === undefined || !ClusterBehavior.is(eve)) {
+                    throw new Error('the plug has no Eve cluster');
+                }
+                adapter.states.delete(`${data}.0x130afc01.attributes.0x130a000a`);
+                await node.handleChangedAttributes(endpoint, eve, ['watt']);
+                expect(adapter.states.get(`${data}.0x130afc01.attributes.0x130a000a`)?.val).to.equal(57.5);
+            } finally {
+                await node.destroy();
+            }
+        });
+    }).timeout(20000);
+});

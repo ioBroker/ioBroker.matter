@@ -1,3 +1,5 @@
+// Registered as the adapter does in main.ts, before any cluster is used
+import '../src/matter/custom-clusters/register';
 import { Environment } from '@matter/main';
 import { closeSharedMdnsService } from './helpers/matterTestEnvironment';
 

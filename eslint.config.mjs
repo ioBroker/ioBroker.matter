@@ -21,6 +21,8 @@ export default [
             'build/**/*',
             'tasks.ts',
             'tmp/**/*',
+            // Copied unchanged from matterjs-server, so updates stay a plain copy
+            'src/matter/custom-clusters/**/*',
             '.**/*',
         ],
     },

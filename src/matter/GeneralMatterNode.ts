@@ -40,6 +40,7 @@ import {
 import { PeerAddress, type DecodedEventData } from '@matter/main/protocol';
 import { ClusterLookup, SpecificationVersion } from '@matter/main/types';
 import { AttributeModel, Matter } from '@matter/main/model';
+import { keepsHexAttributeStateId } from './customClusterIds';
 import {
     AggregatorEndpointDefinition,
     BridgedNodeEndpointDefinition,
@@ -1360,7 +1361,10 @@ export class GeneralMatterNode {
             }
             attrModel = Matter.clusters(clusterId)?.attributes(attributeId);
         }
-        const leafId = attrModel ? camelize(attrModel.name) : toHex(attributeId);
+        const leafId =
+            attrModel && !keepsHexAttributeStateId(clusterId, attributeId)
+                ? camelize(attrModel.name)
+                : toHex(attributeId);
         this.#attributeLeafIdMap.set(cacheId, leafId);
         return leafId;
     }
@@ -1397,6 +1401,8 @@ export class GeneralMatterNode {
                 } else {
                     type = 'number';
                 }
+            } else if (metatype === 'float') {
+                type = 'number';
             } else if (metatype.startsWith('enum')) {
                 type = 'number';
                 attributeModel?.members.forEach(member => {
@@ -1467,7 +1473,7 @@ export class GeneralMatterNode {
 
             const clusterModel = Matter.clusters(clusterId);
             const clusterName = clusterModel?.name ?? `Cluster_${toHex(clusterId)}`;
-            await this.adapter.setObjectNotExists(clusterBaseId, {
+            await this.adapter.extendObjectAsync(clusterBaseId, {
                 type: 'folder',
                 common: {
                     name: clusterName,

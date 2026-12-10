@@ -77,8 +77,7 @@ export abstract class GenericElectricityDataDeviceToIoBroker<
         const endpointId = this.appEndpoint.number;
         const isEveDevice = this.nodeBasicInformation.vendorId === 0x130a; // Only poll real Eve devices
         const clusterId = ClusterId(0x130afc01);
-        const eveCluster = this.appEndpoint.maybeStateOf(`cluster$${clusterId.toString(16)}`);
-        if (eveCluster !== undefined) {
+        if (this.hasCluster(endpointId, clusterId)) {
             // Label="timesOpened", Tag=0x130A0006, Type=int
             // Label="wattAccumulatedControlPoint", Tag=0x130A000E, Type=float32
             // Label="altitude", Tag=0x130A0013, Type=float32
@@ -119,32 +118,31 @@ export abstract class GenericElectricityDataDeviceToIoBroker<
         const endpointId = this.appEndpoint.number;
         // Vendor ID 4991 (0x137F)
         const clusterId = ClusterId(0x00125dfc11);
-        const neoCluster = this.appEndpoint.maybeStateOf(`cluster$${clusterId.toString(16)}`);
-        if (neoCluster !== undefined) {
+        if (this.hasCluster(endpointId, clusterId)) {
             this.enableDeviceTypeStateForAttribute(PropertyType.ElectricPower, {
                 endpointId,
                 clusterId,
                 vendorSpecificAttributeId: AttributeId(0x00125d0023),
                 pollAttribute: true,
-            }); // Watt as Float
+            });
             this.enableDeviceTypeStateForAttribute(PropertyType.Consumption, {
                 endpointId,
                 clusterId,
                 vendorSpecificAttributeId: AttributeId(0x00125d0021),
                 pollAttribute: true,
-            }); // Accumulated Watt as Float
+            });
             this.enableDeviceTypeStateForAttribute(PropertyType.Current, {
                 endpointId,
                 clusterId,
                 vendorSpecificAttributeId: AttributeId(0x00125d0022),
                 pollAttribute: true,
-            }); // Current as float 32
+            });
             this.enableDeviceTypeStateForAttribute(PropertyType.Voltage, {
                 endpointId,
                 clusterId,
                 vendorSpecificAttributeId: AttributeId(0x00125d0024),
                 pollAttribute: true,
-            }); // Voltage as float 32
+            });
             return true;
         }
         return false;

@@ -47,6 +47,16 @@ export enum StateAccessType {
     ReadWrite = 2,
 }
 
+/** The IDs of the ioBroker states a device took from its configured object */
+export interface DeviceStateIds {
+    /** Read for a property */
+    read: string[];
+    /** Written for a property */
+    write: string[];
+    /** Followed: their changes are handed on, to Matter for an ioBroker device */
+    subscribed: string[];
+}
+
 interface StateDescription {
     name: string;
     accessType: StateAccessType;
@@ -461,6 +471,25 @@ export abstract class GenericDevice extends EventEmitter {
 
     getProperties(): { [key: string]: any } {
         return this.#properties;
+    }
+
+    /** The states the device reads, writes and follows, for the message `getStateUsages` */
+    get stateIds(): DeviceStateIds {
+        const read = new Set<string>();
+        const write = new Set<string>();
+        for (const property of Object.values(this.#properties)) {
+            if (property.read) {
+                read.add(property.read);
+            }
+            if (property.write) {
+                write.add(property.write);
+            }
+        }
+        return {
+            read: [...read],
+            write: [...write],
+            subscribed: this.#subscribeObjects.map(object => object.id),
+        };
     }
 
     getPossibleProperties(): { [key: string]: any } {

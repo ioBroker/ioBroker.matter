@@ -33,6 +33,7 @@ import { StorageLayout } from './matter/storageLayout';
 import { type StructuredJsonFormData, convertDataToJsonConfig } from './lib/JsonConfigUtils';
 import { determineIoBrokerDevice } from './lib/deviceDetection';
 import { subscriptionValidAt, verifyLicenseOnline } from './lib/license';
+import { collectStateUsages, readStateUsagesRequest, type StateUsagesAnswer } from './lib/stateUsages';
 import { matterSoftwareVersion } from './lib/utils';
 import { matterName } from './matter/matterLabels';
 
@@ -53,6 +54,8 @@ interface NodeStatesOptions {
 export class MatterAdapter extends Adapter {
     readonly #devices = new Map<string, { device?: MatterDevice; error?: string }>();
     readonly #bridges = new Map<string, { bridge?: BridgedDevice; error?: string }>();
+    /** The stored bridge and device objects, the disabled ones too: the configuration `getStateUsages` reports */
+    readonly #configObjects = new Map<string, ioBroker.ChannelObject>();
     #controller?: MatterController;
     #sendControllerUpdateTimeout?: ioBroker.Timeout;
     /** `null` until the initial sync is done: pages subscribing before that are refused. */
@@ -392,6 +395,14 @@ export class MatterAdapter extends Adapter {
                 this.sendTo(obj.from, obj.command, result, obj.callback);
                 break;
             }
+            case 'getStateUsages': {
+                // admin asks where the bridges and devices use states (common.supportedMessages.stateUsages): without
+                // ids for all of them whenever its object browser opens, so the answer comes from memory
+                if (obj.callback) {
+                    this.sendTo(obj.from, obj.command, this.#getStateUsages(obj.message), obj.callback);
+                }
+                break;
+            }
             case 'getDefaultCustomOtaPath': {
                 if (obj.callback) {
                     this.sendTo(obj.from, obj.command, { path: this.defaultCustomOtaPath }, obj.callback);
@@ -427,6 +438,32 @@ export class MatterAdapter extends Adapter {
                     this.sendTo(obj.from, obj.command, { error: `Unknown command "${obj.command}"` }, obj.callback);
                 }
         }
+    }
+
+    /**
+     * Where the bridges and devices use states and objects: the configured objects, and the states the running
+     * devices took from them
+     *
+     * @param message `{ ids?, lang? }` of admin
+     */
+    #getStateUsages(message: unknown): StateUsagesAnswer {
+        if (!this.#initialSyncDone) {
+            return { version: 1, usages: [], error: 'The instance is still starting' };
+        }
+        const { ids, lang } = readStateUsagesRequest(message);
+        const usages = collectStateUsages({
+            objects: this.#configObjects.values(),
+            stateIdsOf: (objectId, uuid) =>
+                (uuid === undefined
+                    ? this.#devices.get(objectId)?.device?.ioBrokerDevice
+                    : this.#bridges.get(objectId)?.bridge?.getIoBrokerDevice(uuid)
+                )?.stateIds,
+            ids,
+            lang: lang || this.sysLanguage,
+            getText: this.getText,
+            tab: `tab-matter-${this.instance}`,
+        });
+        return { version: 1, usages };
     }
 
     onClientSubscribe(
@@ -1223,10 +1260,18 @@ export class MatterAdapter extends Adapter {
             bridgesObjects.rows.forEach(row => objects.push(row.value));
         }
 
+        if (!obj) {
+            this.#configObjects.clear();
+        }
         for (const object of objects) {
             // No valid object or a sub-channel
             if (!object?.native || object._id.split('.').length !== 4) {
                 continue;
+            }
+            if (object.native.deleted) {
+                this.#configObjects.delete(object._id);
+            } else {
+                this.#configObjects.set(object._id, object);
             }
 
             if (object._id.startsWith(`${this.namespace}.devices.`)) {

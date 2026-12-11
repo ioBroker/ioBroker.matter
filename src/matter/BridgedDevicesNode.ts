@@ -55,6 +55,15 @@ class BridgedDevices extends BaseServerNode {
     }
 
     /**
+     * The ioBroker device of a bridged device
+     *
+     * @param uuid the entry of the bridge configuration
+     */
+    getIoBrokerDevice(uuid: string): GenericDevice | undefined {
+        return this.#devices.get(uuid)?.device;
+    }
+
+    /**
      * Takes the endpoints of one bridged device off the bridge again.
      *
      * An endpoint that could not be deleted is still attached, so it stays registered: `applyConfiguration`

@@ -175,7 +175,8 @@
       "license": "Apache-2.0"
     },
     "supportedMessages": {
-      "deviceManager": true
+      "deviceManager": true,
+      "stateUsages": true
     },
     "dependencies": [
       {

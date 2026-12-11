@@ -248,5 +248,7 @@
     "Waiting For Device Discovery": "正在等待发现设备",
     "Show the live view": "显示实时画面",
     "Take a snapshot": "拍摄快照",
-    "Open the Matter adapter settings to see the camera.": "打开 Matter 适配器设置以查看摄像头。"
+    "Open the Matter adapter settings to see the camera.": "打开 Matter 适配器设置以查看摄像头。",
+    "Bridge \"%s\"": "网桥 \"%s\"",
+    "Device \"%s\"": "设备 \"%s\""
 }

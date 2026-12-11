@@ -49,6 +49,11 @@ class Device extends BaseServerNode {
         return this.#parameters.port;
     }
 
+    /** The ioBroker device this node exposes */
+    get ioBrokerDevice(): GenericDevice {
+        return this.#device;
+    }
+
     get error(): boolean {
         return !this.#device.isValid;
     }

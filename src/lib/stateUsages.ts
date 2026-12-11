@@ -10,8 +10,8 @@
  *
  * The nodes paired by the controller only use states of this instance, so they are not reported.
  */
-import type { BridgeDescription, BridgeDeviceDescription, DeviceDescription } from '../ioBrokerTypes';
 import type { DeviceStateIds } from './devices/GenericDevice';
+import { LANGUAGES } from './i18nUtils';
 
 /** `read`: the value is read, `write`: it is written, `trigger`: its change is reported to Matter */
 export type StateUsageAccess = 'read' | 'write' | 'trigger';
@@ -62,14 +62,39 @@ export function readStateUsagesRequest(message: unknown): StateUsagesRequest {
     if (!message || typeof message !== 'object') {
         return request;
     }
-    const { ids, lang } = message as { ids?: unknown; lang?: unknown };
-    if (Array.isArray(ids)) {
-        request.ids = ids.filter((id): id is string => typeof id === 'string' && !!id);
+    if ('ids' in message && Array.isArray(message.ids)) {
+        request.ids = message.ids.filter((id): id is string => typeof id === 'string' && !!id);
     }
-    if (typeof lang === 'string' && lang) {
-        request.lang = lang as ioBroker.Languages;
+    const lang = 'lang' in message ? LANGUAGES.find(language => language === message.lang) : undefined;
+    if (lang) {
+        request.lang = lang;
     }
     return request;
+}
+
+/** The fields of a bridge entry or a device that say which object it uses */
+interface ConfiguredObject {
+    oid: string;
+    uuid?: string;
+    name?: string;
+    enabled?: unknown;
+}
+
+/**
+ * Reads the fields of a stored bridge entry or device; undefined if it names no object
+ *
+ * @param config an entry of `native.list` of a bridge, or the `native` of a device
+ */
+function configuredObject(config: unknown): ConfiguredObject | undefined {
+    if (!config || typeof config !== 'object' || !('oid' in config) || typeof config.oid !== 'string' || !config.oid) {
+        return undefined;
+    }
+    return {
+        oid: config.oid,
+        uuid: 'uuid' in config && typeof config.uuid === 'string' ? config.uuid : undefined,
+        name: 'name' in config && typeof config.name === 'string' ? config.name : undefined,
+        enabled: 'enabled' in config ? config.enabled : undefined,
+    };
 }
 
 /** What `collectStateUsages` needs */
@@ -149,9 +174,7 @@ export function collectStateUsages(options: CollectOptions): StateUsage[] {
                 ids.set(id, { access: new Set(access), runtime });
             }
         };
-        // the bridge reads the configured object and controls it
         add(oid, ['read', 'write'], false);
-        // the running device reads the subscribed states and reports their changes to Matter
         stateIds?.subscribed.forEach(id => add(id, ['read', 'trigger'], true));
         stateIds?.read.forEach(id => add(id, ['read'], true));
         stateIds?.write.forEach(id => add(id, ['write'], true));
@@ -181,11 +204,10 @@ export function collectStateUsages(options: CollectOptions): StateUsage[] {
         // matter.0.bridges.<uuid> or matter.0.devices.<uuid>
         const kind = obj._id.split('.')[2];
         if (kind === 'bridges') {
-            const bridge = obj.native as BridgeDescription;
             const bridgeWhere = fill(getText('Bridge "%s"', '%s'), lang, nameOf(obj, lang));
-            const list: (BridgeDeviceDescription | null | undefined)[] = Array.isArray(bridge.list) ? bridge.list : [];
-            for (const entry of list) {
-                if (typeof entry?.oid !== 'string' || !entry.oid) {
+            const list: unknown = obj.native.list;
+            for (const entry of Array.isArray(list) ? list.map(configuredObject) : []) {
+                if (!entry) {
                     continue;
                 }
                 // like syncDevices(): a bridge runs unless it is disabled, an entry only if it is enabled
@@ -193,13 +215,13 @@ export function collectStateUsages(options: CollectOptions): StateUsage[] {
                     obj._id,
                     [bridgeWhere, entry.name || entry.oid],
                     entry.oid,
-                    bridge.enabled !== false && !!entry.enabled,
+                    obj.native.enabled !== false && !!entry.enabled,
                     entry.uuid ? stateIdsOf(obj._id, entry.uuid) : undefined,
                 );
             }
         } else if (kind === 'devices') {
-            const device = obj.native as DeviceDescription;
-            if (typeof device.oid !== 'string' || !device.oid) {
+            const device = configuredObject(obj.native);
+            if (!device) {
                 continue;
             }
             addPlace(

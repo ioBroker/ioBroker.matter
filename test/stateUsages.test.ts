@@ -290,6 +290,7 @@ describe('stateUsages', () => {
             expect(readStateUsagesRequest(undefined)).to.deep.equal({});
             expect(readStateUsagesRequest('ids')).to.deep.equal({});
             expect(readStateUsagesRequest({ ids: 'a.0.b', lang: '' })).to.deep.equal({});
+            expect(readStateUsagesRequest({ lang: 'xx' })).to.deep.equal({});
         });
     });
 });

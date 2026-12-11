@@ -248,5 +248,7 @@
     "Waiting For Device Discovery": "Warte auf Geräteerkennung",
     "Show the live view": "Live-Ansicht zeigen",
     "Take a snapshot": "Schnappschuss aufnehmen",
-    "Open the Matter adapter settings to see the camera.": "Öffnen Sie die Einstellungen des Matter-Adapters, um die Kamera zu sehen."
+    "Open the Matter adapter settings to see the camera.": "Öffnen Sie die Einstellungen des Matter-Adapters, um die Kamera zu sehen.",
+    "Bridge \"%s\"": "Bridge \"%s\"",
+    "Device \"%s\"": "Gerät \"%s\""
 }

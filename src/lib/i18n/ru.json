@@ -248,5 +248,7 @@
     "Waiting For Device Discovery": "Ожидание обнаружения устройства",
     "Show the live view": "Показать прямую трансляцию",
     "Take a snapshot": "Сделать снимок",
-    "Open the Matter adapter settings to see the camera.": "Откройте настройки адаптера Matter, чтобы увидеть камеру."
+    "Open the Matter adapter settings to see the camera.": "Откройте настройки адаптера Matter, чтобы увидеть камеру.",
+    "Bridge \"%s\"": "Мост \"%s\"",
+    "Device \"%s\"": "Устройство \"%s\""
 }

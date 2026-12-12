@@ -69,6 +69,8 @@ declare global {
     }
 }
 
+const SOCKET_CALLBACK_TIMEOUT_MS = 120_000;
+
 const productIDs: string[] = [];
 for (let i = 0x8000; i <= 0x801f; i++) {
     productIDs.push(`0x${i.toString(16)}`);
@@ -174,6 +176,9 @@ class App extends GenericApp<GenericAppProps, AppState> {
         };
 
         extendedProps.sentryDSN = window.sentryDSN;
+        // A camera command waits for the device, which can take longer than the ws client's default of 30 s.
+        const socketProps = { ...extendedProps.socket, callbackTimeout: SOCKET_CALLBACK_TIMEOUT_MS };
+        extendedProps.socket = socketProps;
         // extendedProps.socket = {
         //     protocol: 'http:',
         //     host: '192.168.178.45',

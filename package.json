@@ -23,17 +23,17 @@
         "url": "https://github.com/ioBroker/ioBroker.matter"
     },
     "optionalDependencies": {
-        "@matter/nodejs-ble": "0.18.2-alpha.0-20261204-cadd436a9"
+        "@matter/nodejs-ble": "0.18.2-alpha.0-20261212-612c71938"
     },
     "dependencies": {
         "@iobroker/adapter-core": "^3.4.3",
-        "@iobroker/dm-utils": "^3.2.1",
+        "@iobroker/dm-utils": "^3.2.2",
         "@iobroker/type-detector": "^6.2.0",
-        "@matter/dcl-data": ">=2026.11.24",
-        "@matter/main": "0.18.2-alpha.0-20261204-cadd436a9",
-        "@matter/nodejs": "0.18.2-alpha.0-20261204-cadd436a9",
-        "@matter/thread-br-client": "0.18.2-alpha.0-20261204-cadd436a9",
-        "axios": "^1.21.1",
+        "@matter/dcl-data": ">=2026.12.11",
+        "@matter/main": "0.18.2-alpha.0-20261212-612c71938",
+        "@matter/nodejs": "0.18.2-alpha.0-20261212-612c71938",
+        "@matter/thread-br-client": "0.18.2-alpha.0-20261212-612c71938",
+        "axios": "^1.22.0",
         "jsonwebtoken": "^9.0.3",
         "sdp-transform": "^3.0.0"
     },
@@ -48,9 +48,9 @@
         "@iobroker/legacy-testing": "^4.0.2",
         "@iobroker/testing": "^6.3.4",
         "@iobroker/types": "^7.2.5",
-        "@tsconfig/node22": "^22.0.7",
+        "@tsconfig/node22": "^22.0.8",
         "@types/jsonwebtoken": "^9.0.10",
-        "@types/node": "^22.20.7",
+        "@types/node": "^22.20.8",
         "@types/sdp-transform": "^3.0.0",
         "colorette": "^2.0.20",
         "cross-env": "^10.1.0",

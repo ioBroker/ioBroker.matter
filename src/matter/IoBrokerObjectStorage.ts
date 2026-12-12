@@ -92,7 +92,10 @@ export class IoBrokerObjectStorage extends StorageDriver {
             startkey: `${contextKey}`,
             endkey: `${contextKey}\u9999`,
         });
-        this.#adapter.log.info(`[STORAGE] Clearing all storage (${objs.rows.length} keys found) for ${contextKey}`);
+        // matter.js clears the volatile event store each time a node goes offline, mostly with nothing in it
+        this.#adapter.log[objs.rows.length ? 'info' : 'debug'](
+            `[STORAGE] Clearing all storage (${objs.rows.length} keys found) for ${contextKey}`,
+        );
         const namespaceLen = this.#adapter.namespace.length + 1;
         for (const state of objs.rows) {
             if (state.value) {

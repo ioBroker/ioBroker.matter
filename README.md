@@ -189,7 +189,15 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 -->
 
 ## Changelog
-### **WORK IN PROGRESS**
+
+### __WORK IN PROGRESS__
+* (@Apollon77) **IMPORTANT:** Node.js 22.19.0 or newer is required
+* (@Apollon77) Updated to matter.js 0.18.2 to introduce Matter 1.6.1 compatibility and fix several issues
+* (@Apollon77/@GermanBluefox) Added support for many new device types for Bridges and also in Controller like Air Conditioner, Fan, Camera and many more
+* (@GermanBluefox) Admin shows which states the bridges and devices use
+* For more details check the Changelog in the README, especially also for relevant behavior changes and important notes
+
+### xxx
 * (@GermanBluefox) Admin shows which states the bridges and devices use (message `getStateUsages`)
 * (@Apollon77) Added custom cluster definitions (controller)
 * (@Apollon77) Fixed raw states of decimal Matter attributes, for example the CO2 concentration, being stored as text (controller)

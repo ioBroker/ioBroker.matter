@@ -1,6 +1,6 @@
 {
   "name": "iobroker.matter",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Controlling and simulation of matter devices",
   "author": {
     "name": "Apollon77",

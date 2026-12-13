@@ -937,6 +937,23 @@ describe('level conversions', function () {
             expect(mounted.adapter.valueOf('LEVEL')).to.equal(100);
         });
 
+        it('characterization: ignores a level command without on/off while stopped, and starts and stops for one with it', async () => {
+            const mounted = await mount(Types.pump, { POWER: bool(false), LEVEL: percent(50) });
+            const [endpoint] = endpointsOf(mounted);
+            await moveToLevel(endpoint, 150);
+            await levelCommand(endpoint, 'moveToLevelWithOnOff', { level: 60, transitionTime: 0 });
+            await waitFor(() => mounted.adapter.valueOf('LEVEL') === 30);
+            expect(mounted.adapter.writes).to.deep.equal(['POWER=true', 'LEVEL=30']);
+            expect(endpoint.state.onOff.onOff).to.equal(true);
+            expect(endpoint.state.pumpConfigurationAndControl.pumpStatus.running).to.equal(true);
+
+            await levelCommand(endpoint, 'moveToLevelWithOnOff', { level: 0, transitionTime: 0 });
+            await waitFor(() => mounted.adapter.valueOf('LEVEL') === 0);
+            expect(mounted.adapter.writes).to.deep.equal(['POWER=true', 'LEVEL=30', 'LEVEL=0']);
+            expect(endpoint.state.onOff.onOff).to.equal(false);
+            expect(endpoint.state.pumpConfigurationAndControl.pumpStatus.running).to.equal(false);
+        });
+
         it('writes 100 % to ioBroker when a controller sends Level 200', async () => {
             const mounted = await mount(Types.pump, { POWER: bool(true), LEVEL: percent(50) });
             const [endpoint] = endpointsOf(mounted);
@@ -956,6 +973,18 @@ describe('level conversions', function () {
             await waitFor(() => mounted.adapter.valueOf('LEVEL') === 100);
             expect(mounted.adapter.valueOf('LEVEL')).to.equal(100);
             expect(endpoint.state.levelControl.currentLevel).to.equal(200);
+        });
+    });
+
+    describe('Socket', () => {
+        it('writes SET for the On and Off commands of a controller', async () => {
+            const mounted = await mount(Types.socket, { SET: bool(false) });
+            const [endpoint] = endpointsOf(mounted);
+            await setOnOff(endpoint, true);
+            await waitFor(() => mounted.adapter.valueOf('SET') === true);
+            await setOnOff(endpoint, false);
+            await waitFor(() => mounted.adapter.valueOf('SET') === false);
+            expect(writesOf(mounted, 'SET')).to.deep.equal(['SET=true', 'SET=false']);
         });
     });
 
@@ -1028,17 +1057,27 @@ describe('level conversions', function () {
             expect(mounted.adapter.valueOf('SET')).to.equal(50);
         });
 
-        it('characterization: leaves MUTE alone for a level command with on/off, as the speaker LevelControl has no OnOff feature', async () => {
+        it('characterization: unmutes for a level command with on/off, and leaves MUTE alone when it ends at level 0', async () => {
             const mounted = await mount(Types.volume, { SET: percent(50), MUTE: bool(true) });
             const [endpoint] = endpointsOf(mounted);
             await levelCommand(endpoint, 'moveToLevelWithOnOff', { level: 200, transitionTime: 0 });
             await waitFor(() => mounted.adapter.valueOf('SET') !== 50);
-            expect(endpoint.state.onOff.onOff).to.equal(false);
+            expect(mounted.adapter.writes).to.deep.equal(['MUTE=false', 'SET=79']);
+            expect(endpoint.state.onOff.onOff).to.equal(true);
 
-            await mounted.adapter.pushValue('MUTE', false);
             await levelCommand(endpoint, 'moveToLevelWithOnOff', { level: 0, transitionTime: 0 });
             await waitFor(() => mounted.adapter.valueOf('SET') === 0);
-            expect(writesOf(mounted, 'MUTE')).to.deep.equal([]);
+            expect(endpoint.state.onOff.onOff).to.equal(false);
+            expect(writesOf(mounted, 'MUTE')).to.deep.equal(['MUTE=false']);
+        });
+
+        it('characterization: ignores a volume command without on/off while muted', async () => {
+            const mounted = await mount(Types.volume, { SET: percent(50), MUTE: bool(true) });
+            const [endpoint] = endpointsOf(mounted);
+            await moveToLevel(endpoint, 200);
+            await levelCommand(endpoint, 'moveToLevelWithOnOff', { level: 100, transitionTime: 0 });
+            await waitFor(() => mounted.adapter.valueOf('SET') !== 50);
+            expect(mounted.adapter.writes).to.deep.equal(['MUTE=false', 'SET=39']);
         });
 
         it('characterization: skips the SET event while an ACTUAL state reports the volume', async () => {

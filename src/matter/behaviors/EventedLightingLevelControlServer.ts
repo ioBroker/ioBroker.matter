@@ -1,7 +1,7 @@
 import { type Behavior, type Duration, type MaybePromise, type Transitions } from '@matter/main';
 import { DimmableLightRequirements } from '@matter/main/devices';
 import type { LevelControl } from '@matter/main/clusters';
-import { IoBrokerEvents } from './IoBrokerEvents';
+import { notifyIoBroker } from './notifyIoBroker';
 import { EventedTransitions } from './EventedTransitions';
 
 export class EventedLightingLevelControlServer extends DimmableLightRequirements.LevelControlServer {
@@ -70,8 +70,8 @@ export class EventedLightingLevelControlServer extends DimmableLightRequirements
         if (transitionTime == undefined || transitionTime === 0) {
             this.state.currentLevel = level;
         }
-        this.endpoint.act(agent =>
-            agent.get(IoBrokerEvents).events.dimmerLevelControlled.emit(level, transitionTime, offAtMinLevel),
+        notifyIoBroker(this.endpoint, events =>
+            events.dimmerLevelControlled.emit(level, transitionTime, offAtMinLevel),
         );
     }
 }

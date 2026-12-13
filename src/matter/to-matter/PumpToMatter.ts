@@ -16,6 +16,7 @@ import { IoIdentifyServer } from '../behaviors/IdentifyServer';
 import { IoBrokerContext } from '../behaviors/IoBrokerContext';
 import { IoBrokerEvents } from '../behaviors/IoBrokerEvents';
 import { EventedTransitions } from '../behaviors/EventedTransitions';
+import { notifyIoBroker } from '../behaviors/notifyIoBroker';
 import { MatterConverters, PumpLevel } from '../ConversionUtils';
 import { OnOffLevelMapping } from './OnOffLevelMapping';
 import { MatterOnOffAttribute } from './MatterOnOffAttribute';
@@ -23,8 +24,9 @@ import { MatterOnOffAttribute } from './MatterOnOffAttribute';
 /**
  * Like EventedSpeakerLevelControlServer, this server sends each level command to ioBroker as one event with its
  * target level, so the steps of a Move or Step do not each become an ioBroker write. The pump's LevelControl has
- * neither the Lighting nor the OnOff feature: matter.js initializes MinLevel to 0, so the stopped level 0 is
- * representable, and the "with on/off" commands do not switch OnOff.
+ * no Lighting feature, so matter.js initializes MinLevel to 0 and the stopped level 0 is representable. The pump
+ * has an OnOff cluster, so the "with on/off" commands switch OnOff, and the other level commands are ignored
+ * while the pump is off unless ExecuteIfOff is set (Level Control 1.6.4.1.3, 1.6.7.6).
  */
 class EventedPumpLevelControlServer extends LevelControlServer {
     declare protected internal: EventedPumpLevelControlServer.Internal;
@@ -77,9 +79,7 @@ class EventedPumpLevelControlServer extends LevelControlServer {
         if (transitionTime == undefined || transitionTime === 0) {
             this.state.currentLevel = level;
         }
-        this.endpoint.act(agent =>
-            agent.get(IoBrokerEvents).events.dimmerLevelControlled.emit(level, transitionTime, false),
-        );
+        notifyIoBroker(this.endpoint, events => events.dimmerLevelControlled.emit(level, transitionTime, false));
     }
 }
 

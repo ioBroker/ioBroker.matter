@@ -9,8 +9,9 @@ import {
     percentSettingForFanMode,
 } from '../FanControlUtils';
 
-const RockingFanControlServer = FanControlServer.with(FanControl.Feature.Rocking);
-type RockingFanControlServer = InstanceType<typeof RockingFanControlServer>;
+type RockingFanControlServer = InstanceType<
+    ReturnType<typeof FanControlServer.with<typeof FanControlServer, [FanControl.Feature.Rocking]>>
+>;
 
 function hasRocking(server: FanControlServer): server is RockingFanControlServer {
     return server.features.rocking;

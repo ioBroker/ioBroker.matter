@@ -102,6 +102,12 @@ function vendorAttributeName(clusterId: ClusterId | undefined, attributeId: Attr
     return model?.propertyName ?? `attr$${attributeId.toString(16)}`;
 }
 
+function vendorAttributeId(
+    data: { vendorSpecificAttributeId: AttributeId } | { attributeName?: string | string[] },
+): AttributeId | undefined {
+    return 'vendorSpecificAttributeId' in data ? data.vendorSpecificAttributeId : undefined;
+}
+
 function eventPropertyKey(pathId: string, property: PropertyType): string {
     return `${pathId}|${property}`;
 }
@@ -348,7 +354,10 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
             'vendorSpecificAttributeId' in data
                 ? vendorAttributeName(clusterId, data.vendorSpecificAttributeId)
                 : data.attributeName;
-        if (attributeName !== undefined && !this.#attributeIsSupported(endpointId, clusterId, attributeName)) {
+        if (
+            attributeName !== undefined &&
+            !this.#attributeIsSupported(endpointId, clusterId, attributeName, vendorAttributeId(data))
+        ) {
             return;
         }
 
@@ -419,7 +428,12 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
                 ? requestedAttributeName[0]
                 : requestedAttributeName;
             if (endpointId !== undefined && clusterId !== undefined && requestedAttributeName !== undefined) {
-                attributeName = this.#firstSupportedAttributeName(endpointId, clusterId, requestedAttributeName);
+                attributeName = this.#firstSupportedAttributeName(
+                    endpointId,
+                    clusterId,
+                    requestedAttributeName,
+                    vendorAttributeId(data),
+                );
                 if (attributeName === undefined) {
                     return;
                 }
@@ -541,7 +555,7 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
                     : data.attributeName;
 
             if (endpointId !== undefined && clusterId !== undefined && attributeName !== undefined) {
-                if (!this.#attributeIsSupported(endpointId, clusterId, attributeName)) {
+                if (!this.#attributeIsSupported(endpointId, clusterId, attributeName, vendorAttributeId(data))) {
                     return;
                 }
                 attributeId = Matter.clusters(clusterId)?.attributes(attributeName)?.id as AttributeId | undefined;
@@ -1231,10 +1245,26 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
      * Whether the paired device actually supports the attribute. The state key is present for every
      * schema attribute, but non-conformant devices leave unsupported optional attributes undefined -
      * so check the value, not just key presence (supported nullable attributes read null).
+     * A vendor attribute also counts when the device lists the vendor attribute id in its attribute list: the
+     * structure is built from storage, which can lack the value until the subscription delivers it.
      */
-    #attributeIsSupported(endpointId: EndpointNumber, clusterId: ClusterId, attributeName: string): boolean {
+    #attributeIsSupported(
+        endpointId: EndpointNumber,
+        clusterId: ClusterId,
+        attributeName: string,
+        vendorAttributeId?: AttributeId,
+    ): boolean {
         const clusterState = this.#getClusterState(endpointId, clusterId);
-        return clusterState !== undefined && clusterState[attributeName] !== undefined;
+        if (clusterState === undefined) {
+            return false;
+        }
+        if (clusterState[attributeName] !== undefined) {
+            return true;
+        }
+        const attributeList: unknown = clusterState.attributeList;
+        return (
+            vendorAttributeId !== undefined && Array.isArray(attributeList) && attributeList.includes(vendorAttributeId)
+        );
     }
 
     /**
@@ -1246,9 +1276,10 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
         endpointId: EndpointNumber,
         clusterId: ClusterId,
         attributeName: string | string[],
+        vendorAttributeId?: AttributeId,
     ): string | undefined {
         const candidates = Array.isArray(attributeName) ? attributeName : [attributeName];
-        return candidates.find(name => this.#attributeIsSupported(endpointId, clusterId, name));
+        return candidates.find(name => this.#attributeIsSupported(endpointId, clusterId, name, vendorAttributeId));
     }
 
     /** Whether the endpoint has a client for the cluster, also one matter.js knows only by its id. */

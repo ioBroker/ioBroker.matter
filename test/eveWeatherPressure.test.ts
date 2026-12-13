@@ -25,6 +25,9 @@ import type { GenericDeviceToIoBroker } from '../src/matter/to-iobroker/GenericD
 
 type Store = Record<string, Record<string, SupportedStorageTypes>>;
 
+/** The Eve cluster on the temperature endpoint: absent, or listing the pressure attribute with or without a stored value */
+type EveCluster = 'none' | { storedPressure: number | undefined };
+
 const NAMESPACE = 'controller';
 const FABRIC_LABEL = 'test-fabric';
 const TEMPERATURE_SENSOR_DEVICE_TYPE = 0x0302;
@@ -51,7 +54,7 @@ function descriptor(
     };
 }
 
-function seedWeather(store: Store, fabricIndex: number, withEveCluster: boolean): void {
+function seedWeather(store: Store, fabricIndex: number, eveCluster: EveCluster): void {
     const root = 'nodes.peer1.endpoints.0';
     store[`${root}.commissioning`] = {
         peerAddress: { fabricIndex, nodeId: 15398113178295236884n },
@@ -76,7 +79,7 @@ function seedWeather(store: Store, fabricIndex: number, withEveCluster: boolean)
         '65533': 2,
         __version__: 2,
     };
-    const serverList = withEveCluster ? [29, 3, TemperatureMeasurement.Cluster.id, EVE_CLUSTER] : [29, 3, 1026];
+    const serverList = eveCluster !== 'none' ? [29, 3, TemperatureMeasurement.Cluster.id, EVE_CLUSTER] : [29, 3, 1026];
     store['nodes.peer1.endpoints.1.29'] = descriptor(TEMPERATURE_SENSOR_DEVICE_TYPE, serverList, []);
     store['nodes.peer1.endpoints.1.3'] = {
         '0': 0,
@@ -99,9 +102,11 @@ function seedWeather(store: Store, fabricIndex: number, withEveCluster: boolean)
         '65533': 4,
         __version__: 4,
     };
-    if (withEveCluster) {
+    if (eveCluster !== 'none') {
         store[`nodes.peer1.endpoints.1.${EVE_CLUSTER}`] = {
-            [EVE_PRESSURE_ATTRIBUTE.toString()]: 1013.5,
+            ...(eveCluster.storedPressure === undefined
+                ? {}
+                : { [EVE_PRESSURE_ATTRIBUTE.toString()]: eveCluster.storedPressure }),
             '65528': [],
             '65529': [],
             '65531': [EVE_PRESSURE_ATTRIBUTE, 65528, 65529, 65531, 65532, 65533],
@@ -123,7 +128,7 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
 }
 
 async function withWeather(
-    withEveCluster: boolean,
+    eveCluster: EveCluster,
     action: (device: GenericDeviceToIoBroker, adapter: MockControllerAdapter) => Promise<void>,
 ): Promise<void> {
     const environment = await createMatterTestEnvironment('eve-weather-pressure');
@@ -140,7 +145,7 @@ async function withWeather(
     } finally {
         await firstBoot.close();
     }
-    seedWeather(storage.store(NAMESPACE).data, fabricIndex, withEveCluster);
+    seedWeather(storage.store(NAMESPACE).data, fabricIndex, eveCluster);
 
     const controller = await createControllerNode(environment);
     const adapter = new MockControllerAdapter();
@@ -179,7 +184,7 @@ const reportPressure = (device: GenericDeviceToIoBroker, value: number): Promise
 
 describe('TemperatureSensorToIoBroker (controller: Eve Weather air pressure)', () => {
     it('creates PRESSURE in hPa and takes reports of the Eve vendor attribute', async () => {
-        await withWeather(true, async (device, adapter) => {
+        await withWeather({ storedPressure: 1013.5 }, async (device, adapter) => {
             expect(device.constructor.name).to.equal('TemperatureSensorToIoBroker');
             const object = adapter.objects.get(`${BASE_ID}.PRESSURE`);
             expect(object?.common).to.include({ type: 'number', role: 'value.pressure', unit: 'hPa' });
@@ -192,10 +197,19 @@ describe('TemperatureSensorToIoBroker (controller: Eve Weather air pressure)', (
     }).timeout(20000);
 
     it('creates no PRESSURE for a temperature sensor without the Eve vendor cluster', async () => {
-        await withWeather(false, async (device, adapter) => {
+        await withWeather('none', async (device, adapter) => {
             expect(device.constructor.name).to.equal('TemperatureSensorToIoBroker');
             expect(adapter.objects.has(`${BASE_ID}.PRESSURE`)).to.equal(false);
             expect(adapter.valueOf(BASE_ID, 'ACTUAL')).to.equal(20.5);
+        });
+    }).timeout(20000);
+
+    it('creates PRESSURE when the attribute is listed but no value is stored yet', async () => {
+        await withWeather({ storedPressure: undefined }, async (device, adapter) => {
+            expect(adapter.objects.has(`${BASE_ID}.PRESSURE`)).to.equal(true);
+
+            await reportPressure(device, 1001.2);
+            expect(adapter.states.get(`${BASE_ID}.PRESSURE`)).to.include({ val: 1001.2, ack: true });
         });
     }).timeout(20000);
 });

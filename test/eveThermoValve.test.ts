@@ -25,6 +25,9 @@ import type { GenericDeviceToIoBroker } from '../src/matter/to-iobroker/GenericD
 
 type Store = Record<string, Record<string, SupportedStorageTypes>>;
 
+/** The Eve cluster on the thermostat endpoint: absent, or with the valve attribute stored and/or listed (default) */
+type EveCluster = 'none' | { storedValve: number | undefined; listed?: boolean };
+
 const NAMESPACE = 'controller';
 const FABRIC_LABEL = 'test-fabric';
 const THERMOSTAT_DEVICE_TYPE = 0x0301;
@@ -52,7 +55,7 @@ function descriptor(
     };
 }
 
-function seedThermo(store: Store, fabricIndex: number, withEveCluster: boolean, vendorId: number): void {
+function seedThermo(store: Store, fabricIndex: number, eveCluster: EveCluster, vendorId: number): void {
     const root = 'nodes.peer1.endpoints.0';
     store[`${root}.commissioning`] = {
         peerAddress: { fabricIndex, nodeId: 15398113178295236885n },
@@ -77,7 +80,7 @@ function seedThermo(store: Store, fabricIndex: number, withEveCluster: boolean, 
         '65533': 2,
         __version__: 2,
     };
-    const serverList = [29, 3, Thermostat.id, ...(withEveCluster ? [EVE_CLUSTER] : [])];
+    const serverList = [29, 3, Thermostat.id, ...(eveCluster === 'none' ? [] : [EVE_CLUSTER])];
     store['nodes.peer1.endpoints.1.29'] = descriptor(THERMOSTAT_DEVICE_TYPE, serverList, []);
     store['nodes.peer1.endpoints.1.3'] = {
         '0': 0,
@@ -103,12 +106,21 @@ function seedThermo(store: Store, fabricIndex: number, withEveCluster: boolean, 
         '65533': 7,
         __version__: 4,
     };
-    if (withEveCluster) {
+    if (eveCluster !== 'none') {
         store[`nodes.peer1.endpoints.1.${EVE_CLUSTER}`] = {
-            [EVE_VALVE_POSITION_ATTRIBUTE.toString()]: 35,
+            ...(eveCluster.storedValve === undefined
+                ? {}
+                : { [EVE_VALVE_POSITION_ATTRIBUTE.toString()]: eveCluster.storedValve }),
             '65528': [],
             '65529': [],
-            '65531': [EVE_VALVE_POSITION_ATTRIBUTE, 65528, 65529, 65531, 65532, 65533],
+            '65531': [
+                ...(eveCluster.listed === false ? [] : [EVE_VALVE_POSITION_ATTRIBUTE]),
+                65528,
+                65529,
+                65531,
+                65532,
+                65533,
+            ],
             '65532': 0,
             '65533': 1,
             __version__: 5,
@@ -127,7 +139,7 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
 }
 
 async function withThermo(
-    withEveCluster: boolean,
+    eveCluster: EveCluster,
     vendorId: number,
     action: (device: GenericDeviceToIoBroker, adapter: MockControllerAdapter) => Promise<void>,
 ): Promise<void> {
@@ -145,7 +157,7 @@ async function withThermo(
     } finally {
         await firstBoot.close();
     }
-    seedThermo(storage.store(NAMESPACE).data, fabricIndex, withEveCluster, vendorId);
+    seedThermo(storage.store(NAMESPACE).data, fabricIndex, eveCluster, vendorId);
 
     const controller = await createControllerNode(environment);
     const adapter = new MockControllerAdapter();
@@ -174,7 +186,7 @@ async function withThermo(
 
 describe('ThermostatToIoBroker (controller: Eve Thermo valve position)', () => {
     it('creates VALVE in % and takes reports of the Eve vendor attribute', async () => {
-        await withThermo(true, EVE_VENDOR_ID, async (device, adapter) => {
+        await withThermo({ storedValve: 35 }, EVE_VENDOR_ID, async (device, adapter) => {
             expect(device.constructor.name).to.equal('ThermostatToIoBroker');
             expect(device.deviceConfiguration.pollInterval, 'Eve device polls the valve').to.not.equal(undefined);
             expect(adapter.objects.get(`${BASE_ID}.VALVE`)?.common).to.include({
@@ -196,7 +208,7 @@ describe('ThermostatToIoBroker (controller: Eve Thermo valve position)', () => {
     }).timeout(20000);
 
     it('creates no VALVE for a thermostat without the Eve vendor cluster', async () => {
-        await withThermo(false, EVE_VENDOR_ID, async (device, adapter) => {
+        await withThermo('none', EVE_VENDOR_ID, async (device, adapter) => {
             expect(device.constructor.name).to.equal('ThermostatToIoBroker');
             expect(adapter.objects.has(`${BASE_ID}.VALVE`)).to.equal(false);
             expect(adapter.valueOf(BASE_ID, 'ACTUAL')).to.equal(20.5);
@@ -204,9 +216,31 @@ describe('ThermostatToIoBroker (controller: Eve Thermo valve position)', () => {
     }).timeout(20000);
 
     it('does not poll the valve of a thermostat from another vendor with the Eve cluster', async () => {
-        await withThermo(true, 0xfff1, async (device, adapter) => {
+        await withThermo({ storedValve: 35 }, 0xfff1, async (device, adapter) => {
             expect(adapter.valueOf(BASE_ID, 'VALVE')).to.equal(35);
             expect(device.deviceConfiguration.pollInterval).to.equal(undefined);
+        });
+    }).timeout(20000);
+
+    it('creates and polls VALVE when the attribute is listed but no value is stored yet', async () => {
+        await withThermo({ storedValve: undefined }, EVE_VENDOR_ID, async (device, adapter) => {
+            expect(adapter.objects.has(`${BASE_ID}.VALVE`)).to.equal(true);
+            expect(device.deviceConfiguration.pollInterval).to.not.equal(undefined);
+
+            await device.handleChangedAttribute({
+                endpointId: EndpointNumber(1),
+                clusterId: ClusterId(EVE_CLUSTER),
+                attributeId: AttributeId(EVE_VALVE_POSITION_ATTRIBUTE),
+                attributeName: 'valvePosition',
+                value: 42,
+            });
+            expect(adapter.states.get(`${BASE_ID}.VALVE`)).to.include({ val: 42, ack: true });
+        });
+    }).timeout(20000);
+
+    it('creates no VALVE when the Eve cluster neither lists nor stores the attribute', async () => {
+        await withThermo({ storedValve: undefined, listed: false }, EVE_VENDOR_ID, async (_device, adapter) => {
+            expect(adapter.objects.has(`${BASE_ID}.VALVE`)).to.equal(false);
         });
     }).timeout(20000);
 });

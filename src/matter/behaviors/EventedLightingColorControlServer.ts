@@ -1,8 +1,8 @@
 import { MaybePromise, type Behavior, type Duration, type Transitions } from '@matter/main';
 import { ColorTemperatureLightRequirements, ExtendedColorLightRequirements } from '@matter/main/devices';
-import { IoBrokerEvents } from './IoBrokerEvents';
 import { ColorControl } from '@matter/main/clusters';
 import { EventedTransitions } from './EventedTransitions';
+import { notifyIoBroker } from './notifyIoBroker';
 
 /** Largest CurrentX/CurrentY value (Color Control 3.2.7.5/3.2.7.6). */
 const MAX_CIE_XY_VALUE = 0xfeff;
@@ -22,8 +22,8 @@ export class EventedColorTemperatureColorControlServer extends ColorTemperatureL
         if (transitionTime == undefined || transitionTime === 0) {
             this.state.colorTemperatureMireds = colorTemperatureMireds;
         }
-        this.endpoint.act(agent =>
-            agent.get(IoBrokerEvents).events.colorTemperatureControlled.emit(colorTemperatureMireds, transitionTime),
+        notifyIoBroker(this.endpoint, events =>
+            events.colorTemperatureControlled.emit(colorTemperatureMireds, transitionTime),
         );
     }
 
@@ -68,7 +68,7 @@ export class EventedColorTemperatureColorControlServer extends ColorTemperatureL
         this.internal.currentTransitionTime = undefined;
         const result = super.stopMoveStepLogic();
         return MaybePromise.then(result, () =>
-            this.endpoint.act(agent => agent.get(IoBrokerEvents).events.colorMovementStopped.emit()),
+            notifyIoBroker(this.endpoint, events => events.colorMovementStopped.emit()),
         );
     }
 }
@@ -85,6 +85,10 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
 
     override createTransitions<B extends Behavior>(config: Transitions.Configuration<B>): EventedTransitions<B> {
         const transitions = new EventedTransitions(this.endpoint, config);
+        const internal = this.internal;
+        transitions.colorTemperatureMireds$Changed.on(() => {
+            internal.unsentColorTemperatureSwitch = false;
+        });
         this.reactTo(transitions.colorTemperatureMireds$Changed, this.#setColorTemperatureMireds, { lock: true });
         return transitions;
     }
@@ -95,14 +99,14 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
         if (transitionTime == undefined || transitionTime === 0) {
             this.state.colorTemperatureMireds = colorTemperatureMireds;
         }
-        this.endpoint.act(agent =>
-            agent.get(IoBrokerEvents).events.colorTemperatureControlled.emit(colorTemperatureMireds, transitionTime),
+        notifyIoBroker(this.endpoint, events =>
+            events.colorTemperatureControlled.emit(colorTemperatureMireds, transitionTime),
         );
     }
 
     override moveToColorTemperatureLogic(targetMireds: number, transitionTime: Duration): MaybePromise {
         this.internal.currentTransitionTime = transitionTime;
-        return super.moveToColorTemperatureLogic(targetMireds, transitionTime);
+        return this.#sendUnsentSwitch(super.moveToColorTemperatureLogic(targetMireds, transitionTime), transitionTime);
     }
 
     override moveColorTemperatureLogic(
@@ -112,11 +116,14 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
         colorTemperatureMaximumMireds: number,
     ): MaybePromise {
         this.internal.currentTransitionTime = undefined;
-        return super.moveColorTemperatureLogic(
-            moveMode,
-            rate,
-            colorTemperatureMinimumMireds,
-            colorTemperatureMaximumMireds,
+        return this.#sendUnsentSwitch(
+            super.moveColorTemperatureLogic(
+                moveMode,
+                rate,
+                colorTemperatureMinimumMireds,
+                colorTemperatureMaximumMireds,
+            ),
+            undefined,
         );
     }
 
@@ -128,12 +135,15 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
         colorTemperatureMaximumMireds: number,
     ): MaybePromise {
         this.internal.currentTransitionTime = transitionTime;
-        return super.stepColorTemperatureLogic(
-            stepMode,
-            stepSize,
+        return this.#sendUnsentSwitch(
+            super.stepColorTemperatureLogic(
+                stepMode,
+                stepSize,
+                transitionTime,
+                colorTemperatureMinimumMireds,
+                colorTemperatureMaximumMireds,
+            ),
             transitionTime,
-            colorTemperatureMinimumMireds,
-            colorTemperatureMaximumMireds,
         );
     }
 
@@ -141,29 +151,65 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
         this.internal.currentTransitionTime = undefined;
         const result = super.stopMoveStepLogic();
         return MaybePromise.then(result, () =>
-            this.endpoint.act(agent => agent.get(IoBrokerEvents).events.colorMovementStopped.emit()),
+            notifyIoBroker(this.endpoint, events => events.colorMovementStopped.emit()),
         );
     }
 
+    /**
+     * A switch into the colour temperature mode sets ColorTemperatureMireds to the value converted from the current
+     * colour, and only the colour temperature logic that follows can tell whether a transition reports it.
+     */
+    override setColorMode(mode: ColorControl.ColorMode): MaybePromise {
+        const previousMode = this.state.colorMode;
+        return MaybePromise.then(super.setColorMode(mode), () => {
+            this.internal.unsentColorTemperatureSwitch =
+                mode === ColorControl.ColorMode.ColorTemperatureMireds && previousMode !== mode;
+        });
+    }
+
+    /**
+     * After a switch into the colour temperature mode, sends the converted value to ioBroker when the command started
+     * no transition, because its target equals that value. Otherwise the light would keep showing its colour.
+     *
+     * Needs managedTransitionTimeHandling off: only then is a changed value applied before the command logic returns,
+     * so a flag that is still set means that the value did not change.
+     */
+    #sendUnsentSwitch(result: MaybePromise, transitionTime: Duration | undefined): MaybePromise {
+        return MaybePromise.then(result, () => {
+            if (!this.internal.unsentColorTemperatureSwitch) {
+                return;
+            }
+            this.internal.unsentColorTemperatureSwitch = false;
+            const mireds = this.state.colorTemperatureMireds;
+            notifyIoBroker(this.endpoint, events => events.colorTemperatureControlled.emit(mireds, transitionTime));
+        });
+    }
+
+    /**
+     * The ioBroker device has no rate-based colour move. Without managed transitions matter.js would set x and y to
+     * their bounds at once, so Matter would report a colour the light does not show.
+     */
+    override moveColorLogic(): MaybePromise {
+        return undefined;
+    }
+
     /** The ioBroker device runs the transition, so it gets the target x and y together in one event. */
-    override moveToColorLogic(targetX: number, targetY: number, transitionTime: Duration): MaybePromise {
-        return this.#controlXy(targetX, targetY, transitionTime);
+    override moveToColorLogic(targetX: number, targetY: number, transitionTime: Duration): void {
+        this.#controlXy(targetX, targetY, transitionTime);
     }
 
-    override stepColorLogic(stepX: number, stepY: number, transitionTime: Duration): MaybePromise {
-        return this.#controlXy(this.state.currentX + stepX, this.state.currentY + stepY, transitionTime);
+    override stepColorLogic(stepX: number, stepY: number, transitionTime: Duration): void {
+        this.#controlXy(this.state.currentX + stepX, this.state.currentY + stepY, transitionTime);
     }
 
-    #controlXy(targetX: number, targetY: number, transitionTime: Duration): MaybePromise {
+    #controlXy(targetX: number, targetY: number, transitionTime: Duration): void {
         const x = Math.min(Math.max(targetX, 0), MAX_CIE_XY_VALUE);
         const y = Math.min(Math.max(targetY, 0), MAX_CIE_XY_VALUE);
         if (transitionTime === 0) {
             this.state.currentX = x;
             this.state.currentY = y;
         }
-        return this.endpoint.act(agent =>
-            agent.get(IoBrokerEvents).events.colorXyControlled.emit(x, y, transitionTime),
-        );
+        notifyIoBroker(this.endpoint, events => events.colorXyControlled.emit(x, y, transitionTime));
     }
 }
 
@@ -171,6 +217,9 @@ export class EventedExtendedColorXyColorControlServer extends ExtendedColorLight
 export namespace EventedExtendedColorXyColorControlServer {
     export class Internal extends ExtendedColorLightRequirements.ColorControlServer.Internal {
         currentTransitionTime?: Duration | null;
+
+        /** The command switched into the colour temperature mode, and no transition has reported the value yet. */
+        unsentColorTemperatureSwitch = false;
     }
 }
 
@@ -200,9 +249,7 @@ export class EventedExtendedColorHueSaturationColorControlServer extends BaseHue
             this.internal.blockEvents.delete('hue');
             return;
         }
-        this.endpoint.act(agent =>
-            agent.get(IoBrokerEvents).events.colorHueControlled.emit(hue, transitionTime, false),
-        );
+        notifyIoBroker(this.endpoint, events => events.colorHueControlled.emit(hue, transitionTime, false));
     }
 
     #setSaturation(saturation: number): void {
@@ -215,9 +262,7 @@ export class EventedExtendedColorHueSaturationColorControlServer extends BaseHue
             this.internal.blockEvents.delete('saturation');
             return;
         }
-        this.endpoint.act(agent =>
-            agent.get(IoBrokerEvents).events.colorSaturationControlled.emit(saturation, transitionTime),
-        );
+        notifyIoBroker(this.endpoint, events => events.colorSaturationControlled.emit(saturation, transitionTime));
     }
 
     override moveToHueLogic(
@@ -249,7 +294,7 @@ export class EventedExtendedColorHueSaturationColorControlServer extends BaseHue
         this.internal.currentTransitionTime = undefined;
         const result = super.stopHueAndSaturationMovement();
         return MaybePromise.then(result, () =>
-            this.endpoint.act(agent => agent.get(IoBrokerEvents).events.colorHueAndSaturationMovementStopped.emit()),
+            notifyIoBroker(this.endpoint, events => events.colorHueAndSaturationMovementStopped.emit()),
         );
     }
 
@@ -281,10 +326,8 @@ export class EventedExtendedColorHueSaturationColorControlServer extends BaseHue
         this.internal.blockEvents.set('saturation', true);
         const result = super.moveToHueAndSaturationLogic(targetHue, targetSaturation, transitionTime);
         return MaybePromise.then(result, () =>
-            this.endpoint.act(agent =>
-                agent
-                    .get(IoBrokerEvents)
-                    .events.colorHueSaturationControlled.emit(targetHue, targetSaturation, transitionTime),
+            notifyIoBroker(this.endpoint, events =>
+                events.colorHueSaturationControlled.emit(targetHue, targetSaturation, transitionTime),
             ),
         );
     }

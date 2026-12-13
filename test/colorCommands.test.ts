@@ -12,6 +12,7 @@ import {
     VendorId,
 } from '@matter/main';
 import { ColorControl } from '@matter/main/clusters';
+import { hsvToMireds, xyToMireds } from '@matter/main/behaviors';
 import { StateType, Types } from '@iobroker/type-detector';
 import DeviceFactory from '../src/lib/DeviceFactory';
 import { Ct } from '../src/lib/devices/Ct';
@@ -64,6 +65,10 @@ class MockAdapter {
     readonly #values = new Map<string, ioBroker.State>();
     /** Values written by the converter, by state name, in write order. */
     readonly written = new Map<string, ioBroker.StateValue[]>();
+    /** Every write, as `NAME=value`, in write order across all states. */
+    readonly writeLog = new Array<string>();
+    /** State names whose writes fail. */
+    readonly failingStates = new Set<string>();
 
     constructor(specs: StateSet, prefix: string) {
         this.#specs = specs;
@@ -110,12 +115,16 @@ class MockAdapter {
     }
 
     async setForeignStateAsync(id: string, value: ioBroker.StateValue | { val?: ioBroker.StateValue }): Promise<void> {
+        if (this.failingStates.has(this.#nameOf(id))) {
+            throw new Error(`write to ${this.#nameOf(id)} failed`);
+        }
         const val = typeof value === 'object' && value !== null ? (value.val ?? null) : value;
         this.#values.set(id, { val, ack: true, ts: Date.now() } as ioBroker.State);
         const name = this.#nameOf(id);
         const list = this.written.get(name) ?? new Array<ioBroker.StateValue>();
         list.push(val);
         this.written.set(name, list);
+        this.writeLog.push(`${name}=${val}`);
     }
 
     /** Simulates an acked value arriving from the real device, awaiting the full handler chain. */
@@ -268,10 +277,28 @@ function colorControlState(endpoint: Endpoint): {
     return (endpoint.state as any).colorControl;
 }
 
+/** ColorTemperatureMireds that matter.js converts the current colour to when the light switches into that mode. */
+function convertedMireds(endpoint: Endpoint): number {
+    const state = colorControlState(endpoint);
+    const mireds =
+        state.colorMode === ColorControl.ColorMode.CurrentXAndCurrentY
+            ? xyToMireds(state.currentX / 65536, state.currentY / 65536)
+            : hsvToMireds((state.currentHue * 360) / 254, state.currentSaturation / 254);
+    return Math.min(Math.max(mireds, state.colorTempPhysicalMinMireds), state.colorTempPhysicalMaxMireds);
+}
+
 // kelvinToMireds(2001) and kelvinToMireds(6493) round to 500 and 154 mireds, which convert back to 2000 K and
 // 6494 K, one kelvin outside the range of the TEMPERATURE state.
 const LOW_KELVIN = 2001;
 const HIGH_KELVIN = 6493;
+
+/** A CIE light that shows red, with a TRANSITION_TIME state. */
+const RED_LIGHT: StateSet = {
+    CIE: { type: 'string', val: '[0.6,0.38]' },
+    ON: { type: 'boolean', val: true },
+    TEMPERATURE: { type: 'number', val: 2700, min: LOW_KELVIN, max: HIGH_KELVIN },
+    TRANSITION_TIME: { type: 'number', val: 3000 },
+};
 
 describe('colour commands from a Matter controller to an ioBroker light', function () {
     this.timeout(30000);
@@ -504,6 +531,159 @@ describe('colour commands from a Matter controller to an ioBroker light', functi
             expect(await waitForWrite(adapter, 'TEMPERATURE')).to.equal(LOW_KELVIN);
         });
 
+        // [0.6,0.38] converts to the warmest white the light has, 500 mireds, so each command below targets the value
+        // the switch from xy converts to, and starts no transition.
+        for (const [command, request, expectedWrites] of [
+            [
+                'moveToColorTemperature',
+                { colorTemperatureMireds: 600, transitionTime: 0 },
+                ['TRANSITION_TIME=0', `TEMPERATURE=${LOW_KELVIN}`],
+            ],
+            [
+                'stepColorTemperature',
+                {
+                    stepMode: ColorControl.StepMode.Up,
+                    stepSize: 50,
+                    transitionTime: 0,
+                    colorTemperatureMinimumMireds: 0,
+                    colorTemperatureMaximumMireds: 0,
+                },
+                ['TRANSITION_TIME=0', `TEMPERATURE=${LOW_KELVIN}`],
+            ],
+            [
+                'moveColorTemperature',
+                {
+                    moveMode: ColorControl.MoveMode.Up,
+                    rate: 10,
+                    colorTemperatureMinimumMireds: 0,
+                    colorTemperatureMaximumMireds: 0,
+                },
+                [`TEMPERATURE=${LOW_KELVIN}`],
+            ],
+        ] as const) {
+            it(`sends the converted colour temperature when ${command} switches from xy to that value`, async () => {
+                const { adapter, endpoint } = await mount(Types.cie, RED_LIGHT);
+
+                await invoke(endpoint, command, request);
+                await settle();
+
+                expect(adapter.writeLog).to.deep.equal(expectedWrites);
+                expect(colorControlState(endpoint).colorMode).to.equal(ColorControl.ColorMode.ColorTemperatureMireds);
+            });
+        }
+
+        it('sends only the target when a command switches from xy to another colour temperature', async () => {
+            const { adapter, endpoint } = await mount(Types.cie, RED_LIGHT);
+
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 250, transitionTime: 5 });
+            await settle();
+
+            expect(adapter.writeLog).to.deep.equal(['TRANSITION_TIME=500', 'TEMPERATURE=4000']);
+        });
+
+        it('sends nothing when the light already has the commanded colour temperature', async () => {
+            const { adapter, endpoint } = await mount(Types.cie, RED_LIGHT);
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 250, transitionTime: 0 });
+            await settle();
+            adapter.writeLog.length = 0;
+
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 250, transitionTime: 0 });
+            await settle();
+
+            expect(adapter.writeLog).to.deep.equal([]);
+        });
+
+        it('sends the colour temperature of a recalled scene that equals the one converted from xy', async () => {
+            const { adapter, endpoint } = await mount(Types.cie, RED_LIGHT);
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 600, transitionTime: 0 });
+            await settle();
+            await storeGlobalScene(endpoint, Seconds(0));
+            await invoke(endpoint, 'moveToColor', { colorX: 39321, colorY: 24903, transitionTime: 0 });
+            await settle();
+            adapter.writeLog.length = 0;
+
+            await endpoint.act((agent: any) => agent.scenesManagement.recallGlobalScene(FabricIndex(1)));
+            await settle();
+
+            expect(adapter.writeLog.filter(write => write.startsWith('TEMPERATURE'))).to.deep.equal([
+                `TEMPERATURE=${LOW_KELVIN}`,
+            ]);
+        });
+
+        it('sends nothing for a recalled scene at the colour temperature a mode switch sent', async () => {
+            const { adapter, endpoint } = await mount(Types.cie, RED_LIGHT);
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 600, transitionTime: 0 });
+            await settle();
+            await storeGlobalScene(endpoint, Seconds(0));
+            adapter.writeLog.length = 0;
+
+            await endpoint.act((agent: any) => agent.scenesManagement.recallGlobalScene(FabricIndex(1)));
+            await settle();
+
+            expect(adapter.writeLog).to.deep.equal([]);
+        });
+
+        it('returns to xy mode when a light without TEMPERATURE state switches to the converted value', async () => {
+            const { endpoint } = await mount(Types.cie, {
+                CIE: { type: 'string', val: '[0.6,0.38]' },
+                ON: { type: 'boolean', val: true },
+            });
+
+            await invoke(endpoint, 'moveToColorTemperature', {
+                colorTemperatureMireds: convertedMireds(endpoint),
+                transitionTime: 0,
+            });
+            await settle();
+
+            expect(colorControlState(endpoint).colorMode).to.equal(ColorControl.ColorMode.CurrentXAndCurrentY);
+        });
+
+        it('logs a failing write of the colour temperature instead of leaving the rejection unhandled', async () => {
+            const { adapter, endpoint } = await mount(Types.cie, RED_LIGHT);
+            adapter.failingStates.add('TEMPERATURE');
+            const unhandled = new Array<unknown>();
+            const onUnhandled = (reason: unknown): void => {
+                unhandled.push(reason);
+            };
+            const lines = new Array<string>();
+            const destination = Logger.destinations.default;
+            const { write, facilityLevels } = destination;
+            destination.facilityLevels = { ...facilityLevels, IoBrokerEvents: LogLevel.WARN };
+            destination.write = text => {
+                lines.push(text);
+            };
+            process.prependListener('unhandledRejection', onUnhandled);
+            try {
+                await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 250, transitionTime: 0 });
+                await settle();
+            } finally {
+                process.off('unhandledRejection', onUnhandled);
+                destination.write = write;
+                destination.facilityLevels = facilityLevels;
+            }
+
+            expect(unhandled).to.deep.equal([]);
+            expect(
+                lines.filter(line => line.includes('could not apply a command to the ioBroker device')),
+            ).to.have.length(1);
+        });
+
+        it('sends only the commanded colour temperature when the light is already in that mode', async () => {
+            const { adapter, endpoint } = await mount(Types.cie, {
+                CIE: { type: 'string', val: '[0.3,0.3]' },
+                ON: { type: 'boolean', val: true },
+                TEMPERATURE: { type: 'number', val: 2700, min: 2000, max: 6500 },
+            });
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 250, transitionTime: 0 });
+            await settle();
+            adapter.written.clear();
+
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 400, transitionTime: 0 });
+            await settle();
+
+            expect(adapter.written.get('TEMPERATURE')).to.deep.equal([2500]);
+        });
+
         it('limits the commanded colour temperature to the TEMPERATURE range at the high end', async () => {
             const { adapter, endpoint } = await mount(Types.cie, {
                 CIE: { type: 'string', val: '[0.3,0.3]' },
@@ -604,6 +784,67 @@ describe('colour commands from a Matter controller to an ioBroker light', functi
     });
 
     describe('HueAndRgbToMatter', () => {
+        it('sends only the target when a command switches from hue/saturation to another colour temperature', async () => {
+            const { adapter, endpoint } = await mount(Types.hue, {
+                HUE: { type: 'number', val: 0, min: 0, max: 360 },
+                ON: { type: 'boolean', val: true },
+                TEMPERATURE: { type: 'number', val: 2700, min: LOW_KELVIN, max: HIGH_KELVIN },
+            });
+
+            await invoke(endpoint, 'moveToColorTemperature', { colorTemperatureMireds: 600, transitionTime: 0 });
+            await settle();
+
+            expect(adapter.written.get('TEMPERATURE')).to.deep.equal([LOW_KELVIN]);
+        });
+
+        it('sends the converted colour temperature when a command switches from hue/saturation to that value', async () => {
+            const { adapter, endpoint } = await mount(Types.hue, {
+                HUE: { type: 'number', val: 0, min: 0, max: 360 },
+                ON: { type: 'boolean', val: true },
+                TEMPERATURE: { type: 'number', val: 2700, min: LOW_KELVIN, max: HIGH_KELVIN },
+            });
+
+            await invoke(endpoint, 'moveToColorTemperature', {
+                colorTemperatureMireds: convertedMireds(endpoint),
+                transitionTime: 0,
+            });
+            await settle();
+
+            // Hue 0 at full saturation converts to 160 mireds.
+            expect(adapter.written.get('TEMPERATURE')).to.deep.equal([6250]);
+        });
+
+        const otherModeCommands: [mode: string, command: string, request: Record<string, unknown>][] = [
+            ['colour temperature', 'moveToColorTemperature', { colorTemperatureMireds: 250, transitionTime: 0 }],
+            ['xy', 'moveToColor', { colorX: 20000, colorY: 20000, transitionTime: 0 }],
+        ];
+        for (const [mode, command, request] of otherModeCommands) {
+            it(`finishes a hue and saturation command that leaves the ${mode} mode on a light without SATURATION`, async () => {
+                const { adapter, endpoint } = await mount(Types.hue, {
+                    HUE: { type: 'number', val: 0, min: 0, max: 360 },
+                    ON: { type: 'boolean', val: true },
+                    TEMPERATURE: { type: 'number', val: 2700, min: LOW_KELVIN, max: HIGH_KELVIN },
+                });
+                await invoke(endpoint, command, request);
+                await settle();
+
+                await invoke(endpoint, 'moveToHueAndSaturation', { hue: 127, saturation: 100, transitionTime: 0 });
+
+                expect(await waitForWrite(adapter, 'HUE')).to.equal(180);
+                await settle();
+                expect(colorControlState(endpoint).currentSaturation).to.equal(254);
+            });
+        }
+
+        it('finishes an xy command when the ioBroker write fails', async () => {
+            const { adapter, endpoint } = await mount(Types.cie, RED_LIGHT);
+            adapter.failingStates.add('CIE');
+
+            await invoke(endpoint, 'moveToColor', { colorX: 20000, colorY: 20000, transitionTime: 0 });
+
+            expect(colorControlState(endpoint).currentX).to.equal(20000);
+        });
+
         const HUE_180 = 127;
 
         const commandsWithTransitionTime: [command: string, request: Record<string, unknown>][] = [

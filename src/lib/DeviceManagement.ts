@@ -66,7 +66,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
                 title: this.#adapter.getText('Check Updates'),
                 description: this.#adapter.getText('Check for Node updates'),
                 handler: this.checkNodeUpdates.bind(this),
-                timeout: 30_000,
+                timeout: 120_000,
             });
         }
         return {

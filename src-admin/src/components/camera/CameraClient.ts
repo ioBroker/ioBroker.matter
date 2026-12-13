@@ -101,7 +101,8 @@ export class CameraClient {
             CAMERA_COMMAND_MESSAGES[command],
             { owner: this.owner, args },
         );
-        if (!response) {
+        // The ws client answers with the string 'timeout' when the backend did not answer in time.
+        if (!response || typeof response !== 'object') {
             throw new Error(`No answer to ${command}`);
         }
         if ('error' in response) {

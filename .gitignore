@@ -35,3 +35,10 @@ test/*.test.js
 .commitinfo
 
 /.claude/
+/docs/superpowers/plans/2026-05-10-migrate-to-new-matter-endpoint-api.md
+/docs/superpowers/plans/2026-07-27-icd-management.md
+/docs/superpowers/specs/2026-05-10-migrate-endpoint-raw-data-to-new-api-design.md
+/docs/superpowers/specs/2026-07-27-icd-management-design.md
+/docs/matter-device-type-coverage.md
+/docs/SYNC-PLAN-network-viz.md
+/docs/SYNC-PLAN-thread-diagnostics-credentials.md

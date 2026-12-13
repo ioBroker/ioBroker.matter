@@ -23,16 +23,16 @@
         "url": "https://github.com/ioBroker/ioBroker.matter"
     },
     "optionalDependencies": {
-        "@matter/nodejs-ble": "0.18.2-alpha.0-20261212-612c71938"
+        "@matter/nodejs-ble": "0.18.2-alpha.0-20261213-7a1d3e28f"
     },
     "dependencies": {
         "@iobroker/adapter-core": "^3.4.3",
         "@iobroker/dm-utils": "^3.2.2",
         "@iobroker/type-detector": "^6.2.0",
         "@matter/dcl-data": ">=2026.12.11",
-        "@matter/main": "0.18.2-alpha.0-20261212-612c71938",
-        "@matter/nodejs": "0.18.2-alpha.0-20261212-612c71938",
-        "@matter/thread-br-client": "0.18.2-alpha.0-20261212-612c71938",
+        "@matter/main": "0.18.2-alpha.0-20261213-7a1d3e28f",
+        "@matter/nodejs": "0.18.2-alpha.0-20261213-7a1d3e28f",
+        "@matter/thread-br-client": "0.18.2-alpha.0-20261213-7a1d3e28f",
         "axios": "^1.22.0",
         "jsonwebtoken": "^9.0.3",
         "sdp-transform": "^3.0.0"

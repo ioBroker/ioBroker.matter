@@ -82,7 +82,6 @@ export abstract class GenericElectricityDataDeviceToIoBroker<
             // Label="wattAccumulatedControlPoint", Tag=0x130A000E, Type=float32
             // Label="altitude", Tag=0x130A0013, Type=float32
             // Label="pressure", Tag=0x130A0014, Type=float32
-            // Label="valvePosition", Tag=0x130A0018, Type=int
             // Label="motionSensitivity", Tag=0x130A000D, Type=int
 
             this.enableDeviceTypeStateForAttribute(PropertyType.ElectricPower, {

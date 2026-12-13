@@ -189,7 +189,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 -->
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 1.4.1 (2026-12-13)
 * (@Apollon77) **IMPORTANT:** Node.js 22.19.0 or newer is required
 * (@Apollon77) Updated to matter.js 0.18.2 to introduce Matter 1.6.1 compatibility and fix several issues
 * (@Apollon77/@GermanBluefox) Added support for many new device types for Bridges and also in Controller like Air Conditioner, Fan, Camera and many more

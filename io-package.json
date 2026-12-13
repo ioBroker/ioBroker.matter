@@ -1,252 +1,274 @@
 {
-    "common": {
-        "name": "matter",
-        "version": "1.4.0",
-        "news": {
-            "1.3.1": {
-                "en": "Fix Attribute Polling\nFix Commissioning of new nodes",
-                "de": "Fix Attribute Polling\nBehebung der Inbetriebnahme neuer Nodes",
-                "ru": "Исправить атрибут Polling\nФиксация ввода в эксплуатацию новых узлов",
-                "pt": "Corrigir a Polação de Atributos\nFixar o envio de novos nós",
-                "nl": "Attribuutpolling herstellen\nInbedrijfstelling van nieuwe knooppunten vaststellen",
-                "fr": "Correction du sondage sur les attributs\nFixer la mise en service de nouveaux nœuds",
-                "it": "Riparare l'attributo\nFissare la Commissione di nuovi nodi",
-                "es": "Fijación de la contaminación atributiva\nCorrección de nuevos nodos",
-                "pl": "Popraw badanie atrybutu\nNapraw uruchomienie nowych węzłów",
-                "uk": "Фіксація Атрибутове покриття\nФіксація введення нових вузлів",
-                "zh-cn": "修正属性投票\n启用新节点"
-            },
-            "1.3.0": {
-                "en": "Update to Matter 1.6.0 (matter.js 0.17.7-alpha)\nOptimized Matter data processing by caching repeated cluster/attribute lookups in hot paths\nOnly register additional custom attributes when the node supports them\nPrevent errors when controlling paired devices that do not expose On/Off commands",
-                "de": "Aktualisierung auf Matter 1.6.0 (matter.js 0.17.7-alpha)\nOptimierte Matter-Datenverarbeitung durch Zwischenspeicherung wiederholter Cluster-/Attributabfragen in häufig genutzten Pfaden\nRegistrieren Sie zusätzliche benutzerdefinierte Attribute nur dann, wenn der Knoten diese unterstützt.\nVerhindern Sie Fehler bei der Steuerung gekoppelter Geräte, die keine Ein-/Ausschaltbefehle bereitstellen.",
-                "ru": "Обновление до Matter 1.6.0 (matter.js 0.17.7-alpha)\nОптимизированная обработка данных Matter путем кэширования повторяющихся запросов к кластерам/атрибутам в «горячих» путях.\nРегистрируйте дополнительные пользовательские атрибуты только в том случае, если узел их поддерживает.\nПредотвратите ошибки при управлении сопряженными устройствами, которые не предоставляют команды включения/выключения.",
-                "pt": "Atualização para Matter 1.6.0 (matter.js 0.17.7-alpha)\nProcessamento otimizado de dados do Matter através do armazenamento em cache de consultas repetidas de clusters/atributos em caminhos críticos.\nRegistre atributos personalizados adicionais somente quando o nó os suportar.\nEvite erros ao controlar dispositivos emparelhados que não possuem comandos Ligar/Desligar.",
-                "nl": "Update naar Matter 1.6.0 (matter.js 0.17.7-alpha)\nGeoptimaliseerde gegevensverwerking van Matter door herhaalde cluster-/attribuutzoekacties in veelgebruikte paden in de cache op te slaan.\nRegistreer alleen extra aangepaste attributen als het knooppunt deze ondersteunt.\nVoorkom fouten bij het aansturen van gekoppelde apparaten die geen aan/uit-commando's weergeven.",
-                "fr": "Mise à jour vers Matter 1.6.0 (matter.js 0.17.7-alpha)\nTraitement optimisé des données Matter grâce à la mise en cache des recherches répétées de clusters/attributs dans les chemins fréquemment utilisés.\nN'enregistrez des attributs personnalisés supplémentaires que si le nœud les prend en charge.\nPrévenir les erreurs lors du contrôle d'appareils appariés qui n'exposent pas de commandes Marche/Arrêt",
-                "it": "Aggiornamento a Matter 1.6.0 (matter.js 0.17.7-alpha)\nElaborazione ottimizzata dei dati Matter tramite la memorizzazione nella cache delle ricerche ripetute di cluster/attributi nei percorsi più utilizzati.\nRegistra attributi personalizzati aggiuntivi solo se il nodo li supporta.\nPrevenire errori durante il controllo di dispositivi associati che non espongono comandi di accensione/spegnimento.",
-                "es": "Actualización a Matter 1.6.0 (matter.js 0.17.7-alpha)\nProcesamiento optimizado de datos de materia mediante el almacenamiento en caché de búsquedas repetidas de clústeres/atributos en rutas de acceso frecuente.\nRegistre atributos personalizados adicionales únicamente cuando el nodo los admita.\nEvite errores al controlar dispositivos emparejados que no exponen comandos de encendido/apagado.",
-                "pl": "Aktualizacja do wersji Matter 1.6.0 (matter.js 0.17.7-alpha)\nZoptymalizowane przetwarzanie danych Matter poprzez buforowanie powtarzających się wyszukiwań klastrów/atrybutów w ścieżkach aktywnych\nRejestruj dodatkowe atrybuty niestandardowe tylko wtedy, gdy węzeł je obsługuje\nZapobiegaj błędom podczas sterowania sparowanymi urządzeniami, które nie udostępniają poleceń włączania/wyłączania",
-                "uk": "Оновлення до Matter 1.6.0 (matter.js 0.17.7-альфа)\nОптимізована обробка даних Matter шляхом кешування повторюваних пошуків кластерів/атрибутів у гарячих шляхах\nРеєструйте додаткові користувацькі атрибути лише тоді, коли вузол їх підтримує\nЗапобігання помилкам під час керування парними пристроями, які не надають доступ до команд увімкнення/вимкнення",
-                "zh-cn": "更新至 Matter 1.6.0 (matter.js 0.17.7-alpha)\n通过缓存热路径中重复的聚类/属性查找来优化 Matter 数据处理\n仅当节点支持时才注册额外的自定义属性。\n防止在控制未公开开/关命令的配对设备时出现错误"
-            },
-            "1.2.1": {
-                "en": "Fix Thermostat and WindowCovering state update errors\nUpdate to the latest matter.js 0.17.4-alpha including MDNS/CPU usage fixes",
-                "de": "Fix Thermostat und WindowCovering State Update Fehler\nUpdate auf die neueste matter.js 0.17.4-alpha inklusive MDNS/CPU-Usefixes",
-                "ru": "Исправьте ошибки обновления состояния Termostat и WindowCovering\nОбновление до последней версии matter.js 0.17.4-alpha, включая исправления использования MDNS/CPU",
-                "pt": "Corrigir os erros de atualização de estado do Thermostat e WindowCovering\nAtualizar para o último mats.js 0.17.4-alpha incluindo correções de uso MDNS/CPU",
-                "nl": "Fix Thermostat en WindowCovering state update fouten\nUpdate naar de nieuwste materie.js 0.17.4-alpha inclusief MDNS/CPU gebruik fixes",
-                "fr": "Correction des erreurs de mise à jour de l'état Thermostat et WindowCovering\nMise à jour de la dernière matière.js 0.17.4-alpha y compris les corrections d'utilisation MDNS/CPU",
-                "it": "Risolvere gli errori di aggiornamento Termostato e WindowCovering\nAggiornamento all'ultima versione.js 0.17.4-alpha compresi MDNS/CPU",
-                "es": "Fijar los errores de actualización de termostato y ventana\nActualización al último asunto.js 0.17.4-alpha incluyendo MDNS/CPU",
-                "pl": "Naprawiono błędy aktualizacji Thermostat i WindowCovening\nAktualizacja do najnowszego matter.js 0.17.4-alpha w tym MDNS / CPU poprawki użytkowania",
-                "uk": "Виправлення помилок термостату та вікна\nОновлення до останньої матерії.js 0.17.4-alpha, включаючи MDNS / CPU виправлення",
-                "zh-cn": "修正热点和窗口覆盖状态更新错误\n更新最新事项.js 0.17.4-alpha ,包括 MDNS/CPU 使用修正"
-            },
-            "1.2.0": {
-                "en": "Enhanced Thread/WiFi network visualization: OTBR mDNS discovery, device-type and Thread role icons, border-router details and markers, LQI link colors, hide/search options and localized labels\nIgnores invalid min/max/step settings in linked objects\nImprove state detection to respect the selected state id\nUpdate to matter.js 0.17.4-alpha including many optimizations and fixes",
-                "de": "Erweiterte Visualisierung des Thread-/WLAN-Netzwerks: OTBR mDNS-Erkennung, Symbole für Gerätetyp und Thread-Rolle, Details und Markierungen von Border-Routern, LQI-Verbindungsfarben, Ausblend-/Suchoptionen und lokalisierte Bezeichnungen\nIgnoriert ungültige Min-/Max-/Schritt-Einstellungen in verknüpften Objekten\nDie Zustandserkennung sollte die ausgewählte Zustands-ID berücksichtigen.\nAktualisierung auf matter.js 0.17.4-alpha inklusive zahlreicher Optimierungen und Fehlerbehebungen",
-                "ru": "Улучшенная визуализация сети Thread/WiFi: обнаружение mDNS OTBR, значки типа устройства и роли Thread, подробная информация о пограничных маршрутизаторах и маркеры, цвета каналов LQI, параметры скрытия/поиска и локализованные метки.\nИгнорирует недопустимые значения min/max/step в связанных объектах.\nУлучшить обнаружение состояний, чтобы оно учитывало выбранный идентификатор состояния.\nОбновление до версии matter.js 0.17.4-alpha, включающее множество оптимизаций и исправлений.",
-                "pt": "Visualização aprimorada da rede Thread/WiFi: descoberta OTBR mDNS, ícones de tipo de dispositivo e função Thread, detalhes e marcadores do roteador de borda, cores de link LQI, opções de ocultar/pesquisar e rótulos localizados.\nIgnora configurações inválidas de mínimo/máximo/passo em objetos vinculados.\nMelhorar a detecção de estado para respeitar o ID do estado selecionado.\nAtualização para matter.js 0.17.4-alpha, incluindo diversas otimizações e correções.",
-                "nl": "Verbeterde visualisatie van Thread/WiFi-netwerken: OTBR mDNS-detectie, pictogrammen voor apparaattype en Thread-rol, details en markeringen van de grensrouter, LQI-linkkleuren, opties voor verbergen/zoeken en gelokaliseerde labels.\nNegeert ongeldige min/max/stap-instellingen in gekoppelde objecten.\nVerbeter de statusdetectie zodat deze rekening houdt met de geselecteerde status-ID.\nUpdate naar matter.js 0.17.4-alpha met veel optimalisaties en bugfixes.",
-                "fr": "Visualisation améliorée du réseau Thread/WiFi : découverte mDNS OTBR, icônes de type de périphérique et de rôle Thread, détails et marqueurs du routeur de bordure, couleurs des liens LQI, options de masquage/recherche et étiquettes localisées\nIgnore les paramètres min/max/pas invalides dans les objets liés\nAméliorer la détection d'état pour respecter l'identifiant d'état sélectionné\nMise à jour de matter.js 0.17.4-alpha incluant de nombreuses optimisations et corrections",
-                "it": "Visualizzazione migliorata della rete Thread/WiFi: rilevamento OTBR mDNS, icone per tipo di dispositivo e ruolo Thread, dettagli e marcatori del router di confine, colori dei collegamenti LQI, opzioni di nascondi/cerca ed etichette localizzate.\nIgnora le impostazioni min/max/step non valide negli oggetti collegati\nMigliorare il rilevamento dello stato per rispettare l'ID dello stato selezionato\nAggiornamento a matter.js 0.17.4-alpha che include numerose ottimizzazioni e correzioni.",
-                "es": "Visualización mejorada de la red Thread/WiFi: descubrimiento de mDNS OTBR, iconos de tipo de dispositivo y rol Thread, detalles y marcadores del enrutador de borde, colores de enlace LQI, opciones de ocultar/buscar y etiquetas localizadas.\nIgnora la configuración de mínimo/máximo/paso no válida en los objetos vinculados.\nMejorar la detección de estado para respetar el ID de estado seleccionado.\nActualización a matter.js 0.17.4-alpha que incluye numerosas optimizaciones y correcciones.",
-                "pl": "Ulepszona wizualizacja sieci Thread/WiFi: wykrywanie OTBR mDNS, ikony typu urządzenia i roli Thread, szczegóły i znaczniki routera granicznego, kolory łącza LQI, opcje ukrywania/wyszukiwania i zlokalizowane etykiety\nIgnoruje nieprawidłowe ustawienia min./maks./kroku w obiektach powiązanych\nPopraw wykrywanie stanu, aby uwzględniać wybrany identyfikator stanu\nAktualizacja do matter.js 0.17.4-alpha zawierająca wiele optymalizacji i poprawek",
-                "uk": "Покращена візуалізація мережі Thread/WiFi: виявлення mDNS OTBR, значки типу пристрою та ролі Thread, деталі та маркери граничного маршрутизатора, кольори посилань LQI, параметри приховування/пошуку та локалізовані мітки.\nІгнорує недійсні налаштування мін/макс/кроку у зв'язаних об'єктах\nПокращено визначення стану з урахуванням вибраного ідентифікатора стану\nОновлення до matter.js 0.17.4-alpha, включаючи багато оптимізацій та виправлень",
-                "zh-cn": "增强型 Thread/WiFi 网络可视化：OTBR mDNS 发现、设备类型和 Thread 角色图标、边界路由器详情和标记、LQI 链路颜色、隐藏/搜索选项和本地化标签\n忽略链接对象中无效的最小值/最大值/步长设置\n改进状态检测，使其符合所选状态 ID\nmatter.js 已更新至 0.17.4-alpha 版本，包含多项优化和修复。"
-            },
-            "1.1.1": {
-                "en": "Fixes Update availability flag in UI",
-                "de": "Behebt das Problem mit dem Update-Verfügbarkeitsflag in der Benutzeroberfläche",
-                "ru": "Исправлена ошибка, из-за которой в пользовательском интерфейсе отображался флаг доступности обновления.",
-                "pt": "Corrige a atualização do indicador de disponibilidade na interface do usuário.",
-                "nl": "Oplossing voor het probleem met de beschikbaarheidsvlag van de update in de gebruikersinterface.",
-                "fr": "Correction de l'indicateur de disponibilité des mises à jour dans l'interface utilisateur",
-                "it": "Corregge l'indicatore di disponibilità degli aggiornamenti nell'interfaccia utente.",
-                "es": "Corrige el indicador de disponibilidad de actualización en la interfaz de usuario.",
-                "pl": "Naprawiono flagę dostępności aktualizacji w interfejsie użytkownika",
-                "uk": "Виправлення прапорця доступності оновлень в інтерфейсі користувача",
-                "zh-cn": "修复了用户界面中的“更新可用性标志”问题。"
-            },
-            "1.1.0": {
-                "en": "Update to Device management v3 and more dependencies\nUpdate to Matter 1.5.1 (matter.js 0.17.3) including many optimizations and fixes\nParallelizing the  startup of controller and devices and optimize subscription resumptions\nFixes detection of 0_userdata.0 objects again\nFixes handling of special attributes (e.g. startupOnOff) when null and add relevant States lists\nFixes handling if custom attribute states\nFixes calculation of illuminance when measurements are <=0 (aka fully dark)\nFixes initialization of HCI IDs when using BLE",
-                "de": "Aktualisierung auf Geräteverwaltung v3 und weitere Abhängigkeiten\nAktualisierung auf Matter 1.5.1 (matter.js 0.17.3) inklusive zahlreicher Optimierungen und Fehlerbehebungen\nParallelisierung des Startvorgangs von Controller und Geräten und Optimierung der Abonnementwiederaufnahme\nBehebt erneut die Erkennung von 0_userdata.0-Objekten\nBehebt das Problem mit der Behandlung spezieller Attribute (z. B. startupOnOff), wenn diese null sind, und fügt entsprechende Statuslisten hinzu.\nBehebt die Behandlung von Zuständen benutzerdefinierter Attribute\nKorrigiert die Berechnung der Beleuchtungsstärke, wenn die Messwerte <=0 sind (d. h. völlig dunkel).\nBehebt die Initialisierung von HCI-IDs bei Verwendung von BLE",
-                "ru": "Обновите систему управления устройствами до версии 3 и добавьте больше зависимостей.\nОбновление до Matter 1.5.1 (matter.js 0.17.3), включающее множество оптимизаций и исправлений.\nПараллельный запуск контроллера и устройств, а также оптимизация возобновления подписки.\nСнова исправлено обнаружение объектов 0_userdata.0.\nИсправлена обработка специальных атрибутов (например, startupOnOff) в случае их значения null и добавлены соответствующие списки состояний.\nИсправлена обработка состояний пользовательских атрибутов.\nИсправлена ошибка в расчете освещенности, когда значения измерений <=0 (то есть полная темнота).\nИсправлена инициализация идентификаторов HCI при использовании BLE.",
-                "pt": "Atualização para o Gerenciamento de Dispositivos v3 e mais dependências.\nAtualização para Matter 1.5.1 (matter.js 0.17.3) incluindo diversas otimizações e correções.\nParalelizar a inicialização do controlador e dos dispositivos e otimizar a retomada da assinatura.\nCorrige a detecção de objetos 0_userdata.0 novamente\nCorrige o tratamento de atributos especiais (por exemplo, startupOnOff) quando nulos e adiciona as listas de estados relevantes.\nCorrige o tratamento de estados de atributos personalizados.\nCorrige o cálculo da iluminância quando as medições são <=0 (ou seja, totalmente escuro).\nCorrige a inicialização dos IDs HCI ao usar BLE.",
-                "nl": "Update naar apparaatbeheer v3 en meer afhankelijkheden.\nUpdate naar Matter 1.5.1 (matter.js 0.17.3) met vele optimalisaties en bugfixes.\nParallelle opstart van controller en apparaten en optimalisatie van het hervatten van abonnementen.\nHerstelt de detectie van 0_userdata.0-objecten opnieuw\nCorrigeert de afhandeling van speciale attributen (bijv. startupOnOff) wanneer deze null zijn en voegt relevante statuslijsten toe.\nVerhelpt de afhandeling als aangepaste attribuutstatussen\nCorrigeert de berekening van de verlichtingssterkte wanneer de metingen <= 0 zijn (oftewel volledig donker).\nVerhelpt de initialisatie van HCI-ID's bij gebruik van BLE.",
-                "fr": "Mise à jour vers la gestion des périphériques v3 et dépendances supplémentaires\nMise à jour vers Matter 1.5.1 (matter.js 0.17.3) incluant de nombreuses optimisations et corrections\nParallélisation du démarrage du contrôleur et des périphériques et optimisation des reprises d'abonnement\nCorrige à nouveau la détection des objets 0_userdata.0\nCorrige la gestion des attributs spéciaux (par exemple, startupOnOff) lorsqu'ils sont nuls et ajoute les listes d'états correspondantes.\nCorrige la gestion des états d'attributs personnalisés\nCorrige le calcul de l'éclairement lorsque les mesures sont <=0 (c'est-à-dire dans l'obscurité totale).\nCorrige l'initialisation des identifiants HCI lors de l'utilisation du BLE",
-                "it": "Aggiornamento alla versione 3 della gestione dispositivi e ulteriori dipendenze.\nAggiornamento a Matter 1.5.1 (matter.js 0.17.3) con numerose ottimizzazioni e correzioni.\nParallelizzare l'avvio del controller e dei dispositivi e ottimizzare la ripresa degli abbonamenti.\nCorregge nuovamente il rilevamento degli oggetti 0_userdata.0\nCorregge la gestione degli attributi speciali (ad esempio startupOnOff) quando sono nulli e aggiunge gli elenchi di stati pertinenti.\nCorregge la gestione degli stati degli attributi personalizzati\nCorregge il calcolo dell'illuminamento quando le misurazioni sono <=0 (ovvero completamente buio).\nCorregge l'inizializzazione degli ID HCI quando si utilizza BLE",
-                "es": "Actualización a la versión 3 de administración de dispositivos y más dependencias.\nActualización a Matter 1.5.1 (matter.js 0.17.3) que incluye numerosas optimizaciones y correcciones.\nParalelizar el arranque del controlador y los dispositivos y optimizar la reanudación de las suscripciones.\nCorrige la detección de objetos 0_userdata.0 nuevamente\nCorrige el manejo de atributos especiales (por ejemplo, startupOnOff) cuando son nulos y agrega las listas de estados correspondientes.\nCorrige el manejo si los estados de atributos personalizados\nCorrige el cálculo de la iluminancia cuando las mediciones son <=0 (es decir, en completa oscuridad).\nCorrige la inicialización de los ID de HCI al usar BLE.",
-                "pl": "Aktualizacja do Zarządzania urządzeniami v3 i więcej zależności\nAktualizacja do wersji Matter 1.5.1 (matter.js 0.17.3) zawierająca wiele optymalizacji i poprawek\nRównoległe uruchamianie kontrolera i urządzeń oraz optymalizacja wznawiania subskrypcji\nNaprawiono ponowne wykrywanie obiektów 0_userdata.0\nNaprawiono obsługę atrybutów specjalnych (np. startupOnOff) w przypadku wartości null i dodano odpowiednie listy stanów\nNaprawiono obsługę stanów atrybutów niestandardowych\nNaprawiono obliczenia natężenia oświetlenia, gdy pomiary są <=0 (czyli w całkowitej ciemności)\nNaprawiono inicjalizację identyfikatorów HCI podczas korzystania z BLE",
-                "uk": "Оновлення до керування пристроями версії 3 та інших залежностей\nОновлення до Matter 1.5.1 (matter.js 0.17.3), включаючи багато оптимізацій та виправлень\nПаралельне запуск контролера та пристроїв і оптимізація відновлення підписок\nЗнову виправлено виявлення об’єктів 0_userdata.0\nВиправлено обробку спеціальних атрибутів (наприклад, startupOnOff), коли значення null, та додано відповідні списки станів.\nВиправлення обробки станів користувацького атрибута\nВиправлено розрахунок освітленості, коли вимірювання <=0 (тобто повна темрява)\nВиправлено ініціалізацію ідентифікаторів HCI під час використання BLE",
-                "zh-cn": "更新至设备管理 v3 及更多依赖项\nMatter 已更新至 1.5.1 版本（matter.js 0.17.3），包含多项优化和修复。\n并行启动控制器和设备并优化订阅恢复\n再次修复 0_userdata.0 对象的检测\n修复了特殊属性（例如 startupOnOff）为空时的处理问题，并添加了相关的状态列表。\n修复了自定义属性状态的处理问题\n修复了测量值小于等于0（即完全黑暗）时的照度计算问题。\n修复了使用 BLE 时 HCI ID 的初始化问题。"
-            }
-        },
-        "titleLang": {
-            "en": "Matter protocol",
-            "de": "Matter Protokoll",
-            "ru": "Протокол Matter",
-            "pt": "Protocolo de Matter",
-            "nl": "Matter protocol",
-            "fr": "Matter protocol",
-            "it": "Protocollo della Matter",
-            "es": "Protocolo de la Matter",
-            "pl": "Protokół Matter",
-            "uk": "Протокол Маттер",
-            "zh-cn": "Matter"
-        },
-        "desc": {
-            "en": "Controlling and simulation of matter devices",
-            "de": "Steuerung und Simulation von Matter-Geräten",
-            "ru": "Контроль и моделирование Matter-устройств",
-            "pt": "Controle e simulação de Matter-dispositivos",
-            "nl": "Controleren en simulatie van Matter-apparaten",
-            "fr": "Contrôle et simulation des Matter-dispositifs",
-            "it": "Controllo e simulazione di Matter-dispositivi",
-            "es": "Control y simulación de Matter-dispositivos",
-            "pl": "Kontrola i symulacja Matter-urządzeń",
-            "uk": "Контроль та імітація Matter-пристроїв",
-            "zh-cn": "控制和模拟事故装置"
-        },
-        "authors": ["Denis Haev <dogafox@gmail.com>"],
-        "platform": "Javascript/Node.js",
-        "mode": "daemon",
-        "nogit": true,
-        "loglevel": "info",
-        "readme": "https://github.com/ioBroker/ioBroker.matter/blob/master/README.md",
-        "icon": "matter.svg",
-        "connectionType": "local",
-        "dataSource": "push",
-        "adminTab": {
-            "singleton": false,
-            "name": {
-                "en": "Matter",
-                "de": "Matter",
-                "ru": "Маттер",
-                "pt": "Matter",
-                "nl": "Matter",
-                "fr": "Matter",
-                "it": "Matter",
-                "es": "Matter",
-                "pl": "Matter",
-                "uk": "Matter",
-                "zh-cn": "Matter"
-            }
-        },
-        "adminUI": {
-            "config": "materialize",
-            "tab": "materialize"
-        },
-        "tier": 3,
-        "keywords": ["matter"],
-        "eraseOnUpload": true,
-        "stopTimeout": 30000,
-        "stopBeforeUpdate": true,
-        "enabled": true,
-        "compact": false,
-        "singletonHost": true,
-        "extIcon": "https://raw.githubusercontent.com/ioBroker/ioBroker.matter/master/admin/matter.svg",
-        "type": "iot-systems",
-        "messagebox": true,
-        "plugins": {
-            "sentry": {
-                "dsn": "https://de38f4a20c964ce395d2e236c64aa075@sentry.iobroker.net/234"
-            }
-        },
-        "licenseInformation": {
-            "type": "free",
-            "license": "Apache-2.0"
-        },
-        "supportedMessages": {
-            "deviceManager": true,
-            "stateUsages": true
-        },
-        "dependencies": [
-            {
-                "js-controller": ">=5.0.19"
-            }
-        ],
-        "globalDependencies": [
-            {
-                "admin": ">=7.6.17"
-            }
-        ]
+  "common": {
+    "name": "matter",
+    "version": "1.4.1",
+    "news": {
+      "1.4.1": {
+        "en": "**IMPORTANT:** Node.js 22.19.0 or newer is required\nUpdated to matter.js 0.18.2 to introduce Matter 1.6.1 compatibility and fix several issues\nAdded support for many new device types for Bridges and also in Controller like Air Conditioner, Fan, Camera and many more\nAdmin shows which states the bridges and devices use\nFor more details check the Changelog in the README, especially also for relevant behavior changes and important notes",
+        "de": "**WICHTIG: ** Node.js 22.19.0 oder neuer ist nötig\nUpdate auf matter.js 0.18.2, um Matter 1.6.1 zu integrieren und mehrere Probleme zu lösen\nUnterstützt viele neue Gerätetypen für Bridges und Controller wie Klimaanlage, Lüfter, Kamera und mehr\nAdmin zeigt, welche Staaten Bridges und Geräte nutzen\nNäheres finden Sie im Changelog in der README, vor allem für Verhaltensänderungen und wichtige Hinweise",
+        "ru": "**ВАЖНО: ** Требуется файл Node.js 22.19.0 или более поздней версии\nОбновлено до matter.js 0.18.2, чтобы обеспечить совместимость с Matter 1.6.1 и исправить несколько проблем\nДобавлена поддержка многих новых типов устройств для мостов, а также контроллеров, таких как кондиционер, вентилятор, камера и многое другое\nАдминистратор показывает, какие штаты используют мосты и устройства\nДля получения дополнительной информации ознакомьтесь с журналом изменений в файле README, особенно с соответствующими изменениями поведения и важными примечаниями",
+        "pt": "**IMPORTANTE: ** Requer o Node.js 22.19.0 ou superior\nAtualizado para matter.js 0.18.2, compatível com a Matter 1.6.1 e corrigir vários problemas\nAdicionado suporte a vários novos tipos de dispositivos para pontes e controles, como ar condicionado, ventilador, câmera e muito mais\nAdmin mostra os estados usados por pontes e aparelhos\nPara mais detalhes, consulte o Changelog no README, especialmente mudanças de comportamento e notas.",
+        "nl": "**BELANGRIJK: ** Node.js 22.19.0 of nieuwer is vereist\nBijgewerkt naar matter.js 0.18.2 om Matter 1.6.1-compatibiliteit te introduceren en verschillende problemen op te lossen\nOndersteuning toegevoegd voor veel nieuwe apparaattypen voor bruggen en ook voor controllers, zoals airconditioner, ventilator, camera en nog veel meer\nDe beheerder laat zien welke staten de bruggen en apparaten gebruiken\nKijk voor meer informatie in het Changelog in de README, vooral ook voor relevante gedragsveranderingen en belangrijke opmerkingen",
+        "fr": "**IMPORTANT :** Node.js 22.19.0 ou plus récent est requis\nMise à jour vers matter.js 0.18.2 pour être compatible avec Matter 1.6.1 et corriger plusieurs problèmes\nAjout de la prise en charge de nombreux nouveaux types d'appareils pour les ponts et les manettes, comme le climatiseur, le ventilateur, la caméra\nL'admin indique l'état utilisé par les ponts et les appareils\nPour plus de détails, consultez le Changelog dans le README, notamment pour les changements de comportement et les notes importantes",
+        "it": "**IMPORTANTE: ** è richiesto Node.js 22.19.0 o più\nAggiornato a matter.js 0.18.2 per la compatibilità con Matter 1.6.1 e vari problemi\nAggiunto il supporto per nuovi tipi di dispositivi Bridges e controller come climatizzatore, ventola, telecamera e molti altri\nAdmin mostra gli stati d'uso di bridge e dispositivi\nPer maggiori dettagli, consulti il Changelog nel README, con modifiche di comportamento e note importanti",
+        "es": "**IMPORTANTE: ** Se necesita Node.js 22.19.0 o más\nSe actualizó a matter.js 0.18.2 para mejorar la compatibilidad con Matter 1.6.1 y corregir varios problemas\nSe ha añadido soporte para muchos tipos de dispositivos nuevos para puentes y mandos, como aire acondicionado, ventilador, cámara y muchos más\nAdmin muestra los estados que usan puentes y dispositivos\nPara obtener más información, consulte la lista de cambios del archivo README, para ver los cambios de comportamiento y las notas importantes",
+        "pl": "**WAŻNE: ** Wymagany jest plik Node.js 22.19.0 lub nowszy\nZaktualizowano do matter.js 0.18.2, aby wprowadzić zgodność z Matter 1.6.1 i naprawić kilka problemów\nDodano obsługę wielu nowych typów urządzeń dla mostów, a także w kontrolerach, takich jak klimatyzator, wentylator, kamera i wiele innych\nAdministrator pokazuje, jakich stanów używają mosty i urządzenia\nAby uzyskać więcej informacji, sprawdź Dziennik zmian w README, zwłaszcza w przypadku istotnych zmian zachowań i ważnych uwag",
+        "uk": "**ВАЖЛИВО: ** Потрібна версія Node.js 22.19.0 або новіша версія\nОновлено до matter.js 0.18.2, щоб ввести сумісність Matter 1.6.1 та виправити кілька проблем\nДодана підтримка багатьох нових типів пристроїв для мостів, а також у контролерах, таких як кондиціонер, вентилятор, камера та багато іншого\nАдміністратор показує, які стани використовують мости та пристрої\nДля отримання додаткової інформації перегляньте журнал змін у README, особливо також щодо відповідних змін поведінки та важливих приміток",
+        "zh-cn": "**重要：** 需要 Node.js 22.19.0 或更高版本\n更新到 matter.js 0.18.2，引入了 Matter 1.6.1 兼容性并修复了多个问题\n增加了对桥梁和控制器等许多新设备类型的支持，如空调、风扇、摄像头等\n管理员显示网桥和设备使用的状态\n有关更多详细信息，请查看自述文件中的变更日志，尤其是相关的行为变更和重要说明"
+      },
+      "1.3.1": {
+        "en": "Fix Attribute Polling\nFix Commissioning of new nodes",
+        "de": "Fix Attribute Polling\nBehebung der Inbetriebnahme neuer Nodes",
+        "ru": "Исправить атрибут Polling\nФиксация ввода в эксплуатацию новых узлов",
+        "pt": "Corrigir a Polação de Atributos\nFixar o envio de novos nós",
+        "nl": "Attribuutpolling herstellen\nInbedrijfstelling van nieuwe knooppunten vaststellen",
+        "fr": "Correction du sondage sur les attributs\nFixer la mise en service de nouveaux nœuds",
+        "it": "Riparare l'attributo\nFissare la Commissione di nuovi nodi",
+        "es": "Fijación de la contaminación atributiva\nCorrección de nuevos nodos",
+        "pl": "Popraw badanie atrybutu\nNapraw uruchomienie nowych węzłów",
+        "uk": "Фіксація Атрибутове покриття\nФіксація введення нових вузлів",
+        "zh-cn": "修正属性投票\n启用新节点"
+      },
+      "1.3.0": {
+        "en": "Update to Matter 1.6.0 (matter.js 0.17.7-alpha)\nOptimized Matter data processing by caching repeated cluster/attribute lookups in hot paths\nOnly register additional custom attributes when the node supports them\nPrevent errors when controlling paired devices that do not expose On/Off commands",
+        "de": "Aktualisierung auf Matter 1.6.0 (matter.js 0.17.7-alpha)\nOptimierte Matter-Datenverarbeitung durch Zwischenspeicherung wiederholter Cluster-/Attributabfragen in häufig genutzten Pfaden\nRegistrieren Sie zusätzliche benutzerdefinierte Attribute nur dann, wenn der Knoten diese unterstützt.\nVerhindern Sie Fehler bei der Steuerung gekoppelter Geräte, die keine Ein-/Ausschaltbefehle bereitstellen.",
+        "ru": "Обновление до Matter 1.6.0 (matter.js 0.17.7-alpha)\nОптимизированная обработка данных Matter путем кэширования повторяющихся запросов к кластерам/атрибутам в «горячих» путях.\nРегистрируйте дополнительные пользовательские атрибуты только в том случае, если узел их поддерживает.\nПредотвратите ошибки при управлении сопряженными устройствами, которые не предоставляют команды включения/выключения.",
+        "pt": "Atualização para Matter 1.6.0 (matter.js 0.17.7-alpha)\nProcessamento otimizado de dados do Matter através do armazenamento em cache de consultas repetidas de clusters/atributos em caminhos críticos.\nRegistre atributos personalizados adicionais somente quando o nó os suportar.\nEvite erros ao controlar dispositivos emparelhados que não possuem comandos Ligar/Desligar.",
+        "nl": "Update naar Matter 1.6.0 (matter.js 0.17.7-alpha)\nGeoptimaliseerde gegevensverwerking van Matter door herhaalde cluster-/attribuutzoekacties in veelgebruikte paden in de cache op te slaan.\nRegistreer alleen extra aangepaste attributen als het knooppunt deze ondersteunt.\nVoorkom fouten bij het aansturen van gekoppelde apparaten die geen aan/uit-commando's weergeven.",
+        "fr": "Mise à jour vers Matter 1.6.0 (matter.js 0.17.7-alpha)\nTraitement optimisé des données Matter grâce à la mise en cache des recherches répétées de clusters/attributs dans les chemins fréquemment utilisés.\nN'enregistrez des attributs personnalisés supplémentaires que si le nœud les prend en charge.\nPrévenir les erreurs lors du contrôle d'appareils appariés qui n'exposent pas de commandes Marche/Arrêt",
+        "it": "Aggiornamento a Matter 1.6.0 (matter.js 0.17.7-alpha)\nElaborazione ottimizzata dei dati Matter tramite la memorizzazione nella cache delle ricerche ripetute di cluster/attributi nei percorsi più utilizzati.\nRegistra attributi personalizzati aggiuntivi solo se il nodo li supporta.\nPrevenire errori durante il controllo di dispositivi associati che non espongono comandi di accensione/spegnimento.",
+        "es": "Actualización a Matter 1.6.0 (matter.js 0.17.7-alpha)\nProcesamiento optimizado de datos de materia mediante el almacenamiento en caché de búsquedas repetidas de clústeres/atributos en rutas de acceso frecuente.\nRegistre atributos personalizados adicionales únicamente cuando el nodo los admita.\nEvite errores al controlar dispositivos emparejados que no exponen comandos de encendido/apagado.",
+        "pl": "Aktualizacja do wersji Matter 1.6.0 (matter.js 0.17.7-alpha)\nZoptymalizowane przetwarzanie danych Matter poprzez buforowanie powtarzających się wyszukiwań klastrów/atrybutów w ścieżkach aktywnych\nRejestruj dodatkowe atrybuty niestandardowe tylko wtedy, gdy węzeł je obsługuje\nZapobiegaj błędom podczas sterowania sparowanymi urządzeniami, które nie udostępniają poleceń włączania/wyłączania",
+        "uk": "Оновлення до Matter 1.6.0 (matter.js 0.17.7-альфа)\nОптимізована обробка даних Matter шляхом кешування повторюваних пошуків кластерів/атрибутів у гарячих шляхах\nРеєструйте додаткові користувацькі атрибути лише тоді, коли вузол їх підтримує\nЗапобігання помилкам під час керування парними пристроями, які не надають доступ до команд увімкнення/вимкнення",
+        "zh-cn": "更新至 Matter 1.6.0 (matter.js 0.17.7-alpha)\n通过缓存热路径中重复的聚类/属性查找来优化 Matter 数据处理\n仅当节点支持时才注册额外的自定义属性。\n防止在控制未公开开/关命令的配对设备时出现错误"
+      },
+      "1.2.1": {
+        "en": "Fix Thermostat and WindowCovering state update errors\nUpdate to the latest matter.js 0.17.4-alpha including MDNS/CPU usage fixes",
+        "de": "Fix Thermostat und WindowCovering State Update Fehler\nUpdate auf die neueste matter.js 0.17.4-alpha inklusive MDNS/CPU-Usefixes",
+        "ru": "Исправьте ошибки обновления состояния Termostat и WindowCovering\nОбновление до последней версии matter.js 0.17.4-alpha, включая исправления использования MDNS/CPU",
+        "pt": "Corrigir os erros de atualização de estado do Thermostat e WindowCovering\nAtualizar para o último mats.js 0.17.4-alpha incluindo correções de uso MDNS/CPU",
+        "nl": "Fix Thermostat en WindowCovering state update fouten\nUpdate naar de nieuwste materie.js 0.17.4-alpha inclusief MDNS/CPU gebruik fixes",
+        "fr": "Correction des erreurs de mise à jour de l'état Thermostat et WindowCovering\nMise à jour de la dernière matière.js 0.17.4-alpha y compris les corrections d'utilisation MDNS/CPU",
+        "it": "Risolvere gli errori di aggiornamento Termostato e WindowCovering\nAggiornamento all'ultima versione.js 0.17.4-alpha compresi MDNS/CPU",
+        "es": "Fijar los errores de actualización de termostato y ventana\nActualización al último asunto.js 0.17.4-alpha incluyendo MDNS/CPU",
+        "pl": "Naprawiono błędy aktualizacji Thermostat i WindowCovening\nAktualizacja do najnowszego matter.js 0.17.4-alpha w tym MDNS / CPU poprawki użytkowania",
+        "uk": "Виправлення помилок термостату та вікна\nОновлення до останньої матерії.js 0.17.4-alpha, включаючи MDNS / CPU виправлення",
+        "zh-cn": "修正热点和窗口覆盖状态更新错误\n更新最新事项.js 0.17.4-alpha ,包括 MDNS/CPU 使用修正"
+      },
+      "1.2.0": {
+        "en": "Enhanced Thread/WiFi network visualization: OTBR mDNS discovery, device-type and Thread role icons, border-router details and markers, LQI link colors, hide/search options and localized labels\nIgnores invalid min/max/step settings in linked objects\nImprove state detection to respect the selected state id\nUpdate to matter.js 0.17.4-alpha including many optimizations and fixes",
+        "de": "Erweiterte Visualisierung des Thread-/WLAN-Netzwerks: OTBR mDNS-Erkennung, Symbole für Gerätetyp und Thread-Rolle, Details und Markierungen von Border-Routern, LQI-Verbindungsfarben, Ausblend-/Suchoptionen und lokalisierte Bezeichnungen\nIgnoriert ungültige Min-/Max-/Schritt-Einstellungen in verknüpften Objekten\nDie Zustandserkennung sollte die ausgewählte Zustands-ID berücksichtigen.\nAktualisierung auf matter.js 0.17.4-alpha inklusive zahlreicher Optimierungen und Fehlerbehebungen",
+        "ru": "Улучшенная визуализация сети Thread/WiFi: обнаружение mDNS OTBR, значки типа устройства и роли Thread, подробная информация о пограничных маршрутизаторах и маркеры, цвета каналов LQI, параметры скрытия/поиска и локализованные метки.\nИгнорирует недопустимые значения min/max/step в связанных объектах.\nУлучшить обнаружение состояний, чтобы оно учитывало выбранный идентификатор состояния.\nОбновление до версии matter.js 0.17.4-alpha, включающее множество оптимизаций и исправлений.",
+        "pt": "Visualização aprimorada da rede Thread/WiFi: descoberta OTBR mDNS, ícones de tipo de dispositivo e função Thread, detalhes e marcadores do roteador de borda, cores de link LQI, opções de ocultar/pesquisar e rótulos localizados.\nIgnora configurações inválidas de mínimo/máximo/passo em objetos vinculados.\nMelhorar a detecção de estado para respeitar o ID do estado selecionado.\nAtualização para matter.js 0.17.4-alpha, incluindo diversas otimizações e correções.",
+        "nl": "Verbeterde visualisatie van Thread/WiFi-netwerken: OTBR mDNS-detectie, pictogrammen voor apparaattype en Thread-rol, details en markeringen van de grensrouter, LQI-linkkleuren, opties voor verbergen/zoeken en gelokaliseerde labels.\nNegeert ongeldige min/max/stap-instellingen in gekoppelde objecten.\nVerbeter de statusdetectie zodat deze rekening houdt met de geselecteerde status-ID.\nUpdate naar matter.js 0.17.4-alpha met veel optimalisaties en bugfixes.",
+        "fr": "Visualisation améliorée du réseau Thread/WiFi : découverte mDNS OTBR, icônes de type de périphérique et de rôle Thread, détails et marqueurs du routeur de bordure, couleurs des liens LQI, options de masquage/recherche et étiquettes localisées\nIgnore les paramètres min/max/pas invalides dans les objets liés\nAméliorer la détection d'état pour respecter l'identifiant d'état sélectionné\nMise à jour de matter.js 0.17.4-alpha incluant de nombreuses optimisations et corrections",
+        "it": "Visualizzazione migliorata della rete Thread/WiFi: rilevamento OTBR mDNS, icone per tipo di dispositivo e ruolo Thread, dettagli e marcatori del router di confine, colori dei collegamenti LQI, opzioni di nascondi/cerca ed etichette localizzate.\nIgnora le impostazioni min/max/step non valide negli oggetti collegati\nMigliorare il rilevamento dello stato per rispettare l'ID dello stato selezionato\nAggiornamento a matter.js 0.17.4-alpha che include numerose ottimizzazioni e correzioni.",
+        "es": "Visualización mejorada de la red Thread/WiFi: descubrimiento de mDNS OTBR, iconos de tipo de dispositivo y rol Thread, detalles y marcadores del enrutador de borde, colores de enlace LQI, opciones de ocultar/buscar y etiquetas localizadas.\nIgnora la configuración de mínimo/máximo/paso no válida en los objetos vinculados.\nMejorar la detección de estado para respetar el ID de estado seleccionado.\nActualización a matter.js 0.17.4-alpha que incluye numerosas optimizaciones y correcciones.",
+        "pl": "Ulepszona wizualizacja sieci Thread/WiFi: wykrywanie OTBR mDNS, ikony typu urządzenia i roli Thread, szczegóły i znaczniki routera granicznego, kolory łącza LQI, opcje ukrywania/wyszukiwania i zlokalizowane etykiety\nIgnoruje nieprawidłowe ustawienia min./maks./kroku w obiektach powiązanych\nPopraw wykrywanie stanu, aby uwzględniać wybrany identyfikator stanu\nAktualizacja do matter.js 0.17.4-alpha zawierająca wiele optymalizacji i poprawek",
+        "uk": "Покращена візуалізація мережі Thread/WiFi: виявлення mDNS OTBR, значки типу пристрою та ролі Thread, деталі та маркери граничного маршрутизатора, кольори посилань LQI, параметри приховування/пошуку та локалізовані мітки.\nІгнорує недійсні налаштування мін/макс/кроку у зв'язаних об'єктах\nПокращено визначення стану з урахуванням вибраного ідентифікатора стану\nОновлення до matter.js 0.17.4-alpha, включаючи багато оптимізацій та виправлень",
+        "zh-cn": "增强型 Thread/WiFi 网络可视化：OTBR mDNS 发现、设备类型和 Thread 角色图标、边界路由器详情和标记、LQI 链路颜色、隐藏/搜索选项和本地化标签\n忽略链接对象中无效的最小值/最大值/步长设置\n改进状态检测，使其符合所选状态 ID\nmatter.js 已更新至 0.17.4-alpha 版本，包含多项优化和修复。"
+      },
+      "1.1.1": {
+        "en": "Fixes Update availability flag in UI",
+        "de": "Behebt das Problem mit dem Update-Verfügbarkeitsflag in der Benutzeroberfläche",
+        "ru": "Исправлена ошибка, из-за которой в пользовательском интерфейсе отображался флаг доступности обновления.",
+        "pt": "Corrige a atualização do indicador de disponibilidade na interface do usuário.",
+        "nl": "Oplossing voor het probleem met de beschikbaarheidsvlag van de update in de gebruikersinterface.",
+        "fr": "Correction de l'indicateur de disponibilité des mises à jour dans l'interface utilisateur",
+        "it": "Corregge l'indicatore di disponibilità degli aggiornamenti nell'interfaccia utente.",
+        "es": "Corrige el indicador de disponibilidad de actualización en la interfaz de usuario.",
+        "pl": "Naprawiono flagę dostępności aktualizacji w interfejsie użytkownika",
+        "uk": "Виправлення прапорця доступності оновлень в інтерфейсі користувача",
+        "zh-cn": "修复了用户界面中的“更新可用性标志”问题。"
+      },
+      "1.1.0": {
+        "en": "Update to Device management v3 and more dependencies\nUpdate to Matter 1.5.1 (matter.js 0.17.3) including many optimizations and fixes\nParallelizing the  startup of controller and devices and optimize subscription resumptions\nFixes detection of 0_userdata.0 objects again\nFixes handling of special attributes (e.g. startupOnOff) when null and add relevant States lists\nFixes handling if custom attribute states\nFixes calculation of illuminance when measurements are <=0 (aka fully dark)\nFixes initialization of HCI IDs when using BLE",
+        "de": "Aktualisierung auf Geräteverwaltung v3 und weitere Abhängigkeiten\nAktualisierung auf Matter 1.5.1 (matter.js 0.17.3) inklusive zahlreicher Optimierungen und Fehlerbehebungen\nParallelisierung des Startvorgangs von Controller und Geräten und Optimierung der Abonnementwiederaufnahme\nBehebt erneut die Erkennung von 0_userdata.0-Objekten\nBehebt das Problem mit der Behandlung spezieller Attribute (z. B. startupOnOff), wenn diese null sind, und fügt entsprechende Statuslisten hinzu.\nBehebt die Behandlung von Zuständen benutzerdefinierter Attribute\nKorrigiert die Berechnung der Beleuchtungsstärke, wenn die Messwerte <=0 sind (d. h. völlig dunkel).\nBehebt die Initialisierung von HCI-IDs bei Verwendung von BLE",
+        "ru": "Обновите систему управления устройствами до версии 3 и добавьте больше зависимостей.\nОбновление до Matter 1.5.1 (matter.js 0.17.3), включающее множество оптимизаций и исправлений.\nПараллельный запуск контроллера и устройств, а также оптимизация возобновления подписки.\nСнова исправлено обнаружение объектов 0_userdata.0.\nИсправлена обработка специальных атрибутов (например, startupOnOff) в случае их значения null и добавлены соответствующие списки состояний.\nИсправлена обработка состояний пользовательских атрибутов.\nИсправлена ошибка в расчете освещенности, когда значения измерений <=0 (то есть полная темнота).\nИсправлена инициализация идентификаторов HCI при использовании BLE.",
+        "pt": "Atualização para o Gerenciamento de Dispositivos v3 e mais dependências.\nAtualização para Matter 1.5.1 (matter.js 0.17.3) incluindo diversas otimizações e correções.\nParalelizar a inicialização do controlador e dos dispositivos e otimizar a retomada da assinatura.\nCorrige a detecção de objetos 0_userdata.0 novamente\nCorrige o tratamento de atributos especiais (por exemplo, startupOnOff) quando nulos e adiciona as listas de estados relevantes.\nCorrige o tratamento de estados de atributos personalizados.\nCorrige o cálculo da iluminância quando as medições são <=0 (ou seja, totalmente escuro).\nCorrige a inicialização dos IDs HCI ao usar BLE.",
+        "nl": "Update naar apparaatbeheer v3 en meer afhankelijkheden.\nUpdate naar Matter 1.5.1 (matter.js 0.17.3) met vele optimalisaties en bugfixes.\nParallelle opstart van controller en apparaten en optimalisatie van het hervatten van abonnementen.\nHerstelt de detectie van 0_userdata.0-objecten opnieuw\nCorrigeert de afhandeling van speciale attributen (bijv. startupOnOff) wanneer deze null zijn en voegt relevante statuslijsten toe.\nVerhelpt de afhandeling als aangepaste attribuutstatussen\nCorrigeert de berekening van de verlichtingssterkte wanneer de metingen <= 0 zijn (oftewel volledig donker).\nVerhelpt de initialisatie van HCI-ID's bij gebruik van BLE.",
+        "fr": "Mise à jour vers la gestion des périphériques v3 et dépendances supplémentaires\nMise à jour vers Matter 1.5.1 (matter.js 0.17.3) incluant de nombreuses optimisations et corrections\nParallélisation du démarrage du contrôleur et des périphériques et optimisation des reprises d'abonnement\nCorrige à nouveau la détection des objets 0_userdata.0\nCorrige la gestion des attributs spéciaux (par exemple, startupOnOff) lorsqu'ils sont nuls et ajoute les listes d'états correspondantes.\nCorrige la gestion des états d'attributs personnalisés\nCorrige le calcul de l'éclairement lorsque les mesures sont <=0 (c'est-à-dire dans l'obscurité totale).\nCorrige l'initialisation des identifiants HCI lors de l'utilisation du BLE",
+        "it": "Aggiornamento alla versione 3 della gestione dispositivi e ulteriori dipendenze.\nAggiornamento a Matter 1.5.1 (matter.js 0.17.3) con numerose ottimizzazioni e correzioni.\nParallelizzare l'avvio del controller e dei dispositivi e ottimizzare la ripresa degli abbonamenti.\nCorregge nuovamente il rilevamento degli oggetti 0_userdata.0\nCorregge la gestione degli attributi speciali (ad esempio startupOnOff) quando sono nulli e aggiunge gli elenchi di stati pertinenti.\nCorregge la gestione degli stati degli attributi personalizzati\nCorregge il calcolo dell'illuminamento quando le misurazioni sono <=0 (ovvero completamente buio).\nCorregge l'inizializzazione degli ID HCI quando si utilizza BLE",
+        "es": "Actualización a la versión 3 de administración de dispositivos y más dependencias.\nActualización a Matter 1.5.1 (matter.js 0.17.3) que incluye numerosas optimizaciones y correcciones.\nParalelizar el arranque del controlador y los dispositivos y optimizar la reanudación de las suscripciones.\nCorrige la detección de objetos 0_userdata.0 nuevamente\nCorrige el manejo de atributos especiales (por ejemplo, startupOnOff) cuando son nulos y agrega las listas de estados correspondientes.\nCorrige el manejo si los estados de atributos personalizados\nCorrige el cálculo de la iluminancia cuando las mediciones son <=0 (es decir, en completa oscuridad).\nCorrige la inicialización de los ID de HCI al usar BLE.",
+        "pl": "Aktualizacja do Zarządzania urządzeniami v3 i więcej zależności\nAktualizacja do wersji Matter 1.5.1 (matter.js 0.17.3) zawierająca wiele optymalizacji i poprawek\nRównoległe uruchamianie kontrolera i urządzeń oraz optymalizacja wznawiania subskrypcji\nNaprawiono ponowne wykrywanie obiektów 0_userdata.0\nNaprawiono obsługę atrybutów specjalnych (np. startupOnOff) w przypadku wartości null i dodano odpowiednie listy stanów\nNaprawiono obsługę stanów atrybutów niestandardowych\nNaprawiono obliczenia natężenia oświetlenia, gdy pomiary są <=0 (czyli w całkowitej ciemności)\nNaprawiono inicjalizację identyfikatorów HCI podczas korzystania z BLE",
+        "uk": "Оновлення до керування пристроями версії 3 та інших залежностей\nОновлення до Matter 1.5.1 (matter.js 0.17.3), включаючи багато оптимізацій та виправлень\nПаралельне запуск контролера та пристроїв і оптимізація відновлення підписок\nЗнову виправлено виявлення об’єктів 0_userdata.0\nВиправлено обробку спеціальних атрибутів (наприклад, startupOnOff), коли значення null, та додано відповідні списки станів.\nВиправлення обробки станів користувацького атрибута\nВиправлено розрахунок освітленості, коли вимірювання <=0 (тобто повна темрява)\nВиправлено ініціалізацію ідентифікаторів HCI під час використання BLE",
+        "zh-cn": "更新至设备管理 v3 及更多依赖项\nMatter 已更新至 1.5.1 版本（matter.js 0.17.3），包含多项优化和修复。\n并行启动控制器和设备并优化订阅恢复\n再次修复 0_userdata.0 对象的检测\n修复了特殊属性（例如 startupOnOff）为空时的处理问题，并添加了相关的状态列表。\n修复了自定义属性状态的处理问题\n修复了测量值小于等于0（即完全黑暗）时的照度计算问题。\n修复了使用 BLE 时 HCI ID 的初始化问题。"
+      }
     },
-    "protectedNative": ["pass", "login"],
-    "encryptedNative": ["pass"],
-    "native": {
-        "interface": "",
-        "debug": false,
-        "login": "",
-        "pass": "",
-        "defaultBridge": "",
-        "controllerFabricLabel": "",
-        "allowUnofficialUpdates": false,
-        "customUpdatesPath": "",
-        "enableTimeSync": true,
-        "threadDiagnosticsEnabled": true
+    "titleLang": {
+      "en": "Matter protocol",
+      "de": "Matter Protokoll",
+      "ru": "Протокол Matter",
+      "pt": "Protocolo de Matter",
+      "nl": "Matter protocol",
+      "fr": "Matter protocol",
+      "it": "Protocollo della Matter",
+      "es": "Protocolo de la Matter",
+      "pl": "Protokół Matter",
+      "uk": "Протокол Маттер",
+      "zh-cn": "Matter"
     },
-    "objects": [],
-    "instanceObjects": [
-        {
-            "_id": "bridges",
-            "type": "folder",
-            "common": {
-                "name": "Matter Bridges",
-                "desc": "Configuration and Details for Matter Bridges"
-            },
-            "native": {}
-        },
-        {
-            "_id": "devices",
-            "type": "folder",
-            "common": {
-                "name": "Matter Devices",
-                "desc": "Configuration and Details for Matter Devices"
-            },
-            "native": {}
-        },
-        {
-            "_id": "controller",
-            "type": "folder",
-            "common": {
-                "name": "Matter Controller",
-                "desc": "States for paired Matter Devices"
-            },
-            "native": {}
-        },
-        {
-            "_id": "info",
-            "type": "folder",
-            "common": {
-                "name": "Information"
-            },
-            "native": {}
-        },
-        {
-            "_id": "info.welcomeDialog",
-            "type": "state",
-            "common": {
-                "name": "Welcome dialog showed",
-                "role": "indicator",
-                "type": "boolean",
-                "read": true,
-                "write": false
-            },
-            "native": {}
-        },
-        {
-            "_id": "info.license",
-            "type": "state",
-            "common": {
-                "name": "Last verified ioBroker.pro subscription",
-                "role": "text",
-                "type": "string",
-                "read": true,
-                "write": false,
-                "expert": true
-            },
-            "native": {}
-        }
+    "desc": {
+      "en": "Controlling and simulation of matter devices",
+      "de": "Steuerung und Simulation von Matter-Geräten",
+      "ru": "Контроль и моделирование Matter-устройств",
+      "pt": "Controle e simulação de Matter-dispositivos",
+      "nl": "Controleren en simulatie van Matter-apparaten",
+      "fr": "Contrôle et simulation des Matter-dispositifs",
+      "it": "Controllo e simulazione di Matter-dispositivi",
+      "es": "Control y simulación de Matter-dispositivos",
+      "pl": "Kontrola i symulacja Matter-urządzeń",
+      "uk": "Контроль та імітація Matter-пристроїв",
+      "zh-cn": "控制和模拟事故装置"
+    },
+    "authors": [
+      "Denis Haev <dogafox@gmail.com>"
+    ],
+    "platform": "Javascript/Node.js",
+    "mode": "daemon",
+    "nogit": true,
+    "loglevel": "info",
+    "readme": "https://github.com/ioBroker/ioBroker.matter/blob/master/README.md",
+    "icon": "matter.svg",
+    "connectionType": "local",
+    "dataSource": "push",
+    "adminTab": {
+      "singleton": false,
+      "name": {
+        "en": "Matter",
+        "de": "Matter",
+        "ru": "Маттер",
+        "pt": "Matter",
+        "nl": "Matter",
+        "fr": "Matter",
+        "it": "Matter",
+        "es": "Matter",
+        "pl": "Matter",
+        "uk": "Matter",
+        "zh-cn": "Matter"
+      }
+    },
+    "adminUI": {
+      "config": "materialize",
+      "tab": "materialize"
+    },
+    "tier": 3,
+    "keywords": [
+      "matter"
+    ],
+    "eraseOnUpload": true,
+    "stopTimeout": 30000,
+    "stopBeforeUpdate": true,
+    "enabled": true,
+    "compact": false,
+    "singletonHost": true,
+    "extIcon": "https://raw.githubusercontent.com/ioBroker/ioBroker.matter/master/admin/matter.svg",
+    "type": "iot-systems",
+    "messagebox": true,
+    "plugins": {
+      "sentry": {
+        "dsn": "https://de38f4a20c964ce395d2e236c64aa075@sentry.iobroker.net/234"
+      }
+    },
+    "licenseInformation": {
+      "type": "free",
+      "license": "Apache-2.0"
+    },
+    "supportedMessages": {
+      "deviceManager": true,
+      "stateUsages": true
+    },
+    "dependencies": [
+      {
+        "js-controller": ">=5.0.19"
+      }
+    ],
+    "globalDependencies": [
+      {
+        "admin": ">=7.6.17"
+      }
     ]
+  },
+  "protectedNative": [
+    "pass",
+    "login"
+  ],
+  "encryptedNative": [
+    "pass"
+  ],
+  "native": {
+    "interface": "",
+    "debug": false,
+    "login": "",
+    "pass": "",
+    "defaultBridge": "",
+    "controllerFabricLabel": "",
+    "allowUnofficialUpdates": false,
+    "customUpdatesPath": "",
+    "enableTimeSync": true,
+    "threadDiagnosticsEnabled": true
+  },
+  "objects": [],
+  "instanceObjects": [
+    {
+      "_id": "bridges",
+      "type": "folder",
+      "common": {
+        "name": "Matter Bridges",
+        "desc": "Configuration and Details for Matter Bridges"
+      },
+      "native": {}
+    },
+    {
+      "_id": "devices",
+      "type": "folder",
+      "common": {
+        "name": "Matter Devices",
+        "desc": "Configuration and Details for Matter Devices"
+      },
+      "native": {}
+    },
+    {
+      "_id": "controller",
+      "type": "folder",
+      "common": {
+        "name": "Matter Controller",
+        "desc": "States for paired Matter Devices"
+      },
+      "native": {}
+    },
+    {
+      "_id": "info",
+      "type": "folder",
+      "common": {
+        "name": "Information"
+      },
+      "native": {}
+    },
+    {
+      "_id": "info.welcomeDialog",
+      "type": "state",
+      "common": {
+        "name": "Welcome dialog showed",
+        "role": "indicator",
+        "type": "boolean",
+        "read": true,
+        "write": false
+      },
+      "native": {}
+    },
+    {
+      "_id": "info.license",
+      "type": "state",
+      "common": {
+        "name": "Last verified ioBroker.pro subscription",
+        "role": "text",
+        "type": "string",
+        "read": true,
+        "write": false,
+        "expert": true
+      },
+      "native": {}
+    }
+  ]
 }

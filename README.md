@@ -221,7 +221,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Ensure power (or mute) and level of lights, speakers and pumps work together in both directions: level 0 turns the device off, switching on restores the last level, and a speaker volume of 0 mutes
 * (@Apollon77) Fixed bridged lights staying on when a level command with on/off dims them to the minimum level
 * (@Apollon77) Translated missing texts of the admin UI and the Device Manager (detail, connection status and software update dialogs) into all languages; Battery Saver Mode intervals use the time units of each language
-* (@Apollon77) Updated matter.js to 0.18.2-alpha.0-20261213-7a1d3e28f and other dependencies
+* (@Apollon77) Updated matter.js to 0.18.2 and other dependencies
 * (@Apollon77) **Behavior change:** Speakers exposed to Matter follow the Matter specification for mute: a volume command "with On/Off" unmutes the speaker, and a volume command without it is ignored while the speaker is muted
 * (@Apollon77) Fixed a colour light keeping its colour when a Matter command or scene switches it to the white that matches that colour
 * (@Apollon77) **Behavior change:** Pumps exposed to Matter follow the Matter specification for level commands: a level command "with On/Off" starts or stops the pump, and a level command without it is ignored while the pump is stopped

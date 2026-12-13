@@ -1,7 +1,7 @@
 import ChannelDetector from '@iobroker/type-detector';
 import { Thermostat as MatterThermostat } from '@matter/main/clusters';
 import { ThermostatClient } from '@matter/main/behaviors';
-import type { Endpoint, ClientNode } from '@matter/main';
+import { AttributeId, ClusterId, type Endpoint, type ClientNode } from '@matter/main';
 import { PropertyType } from '../../lib/devices/DeviceStateObject';
 import type { DetectedDevice, DeviceOptions } from '../../lib/devices/GenericDevice';
 import { Thermostat, ThermostatMode, ThermostatModeNumbers } from '../../lib/devices/Thermostat';
@@ -175,7 +175,22 @@ export class ThermostatToIoBroker extends GenericElectricityDataDeviceToIoBroker
 
         // TODO Add ControlSequenceOfOperation or such? And/Or Add power
 
+        this.#enableEveValveState();
         return super.enableDeviceTypeStates();
+    }
+
+    /** Eve Thermo reports the valve position only in the Eve vendor cluster */
+    #enableEveValveState(): void {
+        const clusterId = ClusterId(0x130afc01);
+        if (!this.hasCluster(this.appEndpoint.number, clusterId)) {
+            return;
+        }
+        this.enableDeviceTypeStateForAttribute(PropertyType.Valve, {
+            endpointId: this.appEndpoint.number,
+            clusterId,
+            vendorSpecificAttributeId: AttributeId(0x130a0018),
+            pollAttribute: this.nodeBasicInformation.vendorId === 0x130a, // Only poll real Eve devices
+        });
     }
 
     override async init(): Promise<void> {

@@ -1036,13 +1036,21 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
     }).timeout(20000);
 });
 
+/** The mapping as the camera it must be; fails the test if it is not one. */
+function asCamera(device: GenericDeviceToIoBroker): CameraToIoBroker {
+    if (!(device instanceof CameraToIoBroker)) {
+        throw new Error('not mapped as a camera');
+    }
+    return device;
+}
+
 describe('CameraToIoBroker for the device manager card', () => {
     const JPEG = 0;
     const HEIC = 1;
 
     it('takes a JPEG picture as a data URL, without a file', async () => {
         await withCamera({ deviceType: CAMERA, snapshotCodecs: [HEIC, JPEG] }, async (device, adapter) => {
-            const camera = device as CameraToIoBroker;
+            const camera = asCamera(device);
             expect(camera.hasJpegSnapshots).to.equal(true);
 
             expect(await camera.takePicture()).to.equal('data:image/jpeg;base64,/9j/2Q==');
@@ -1053,10 +1061,10 @@ describe('CameraToIoBroker for the device manager card', () => {
 
     it('offers no picture for a camera that takes no JPEG snapshots', async () => {
         await withCamera({ deviceType: CAMERA, snapshotCodecs: [HEIC] }, async device => {
-            expect((device as CameraToIoBroker).hasJpegSnapshots).to.equal(false);
+            expect(asCamera(device).hasJpegSnapshots).to.equal(false);
         });
         await withCamera({ deviceType: CAMERA }, async device => {
-            expect((device as CameraToIoBroker).hasJpegSnapshots).to.equal(false);
+            expect(asCamera(device).hasJpegSnapshots).to.equal(false);
         });
     }).timeout(20000);
 
@@ -1065,7 +1073,7 @@ describe('CameraToIoBroker for the device manager card', () => {
             adapter.snapshotFailure = new Error('The camera is in privacy mode');
             let error: unknown;
             try {
-                await (device as CameraToIoBroker).takePicture();
+                await asCamera(device).takePicture();
             } catch (e) {
                 error = e;
             }
@@ -1075,7 +1083,7 @@ describe('CameraToIoBroker for the device manager card', () => {
 
     it('moves one step per button: a twentieth of the range of the axis, at least 1', async () => {
         await withCamera({ deviceType: CAMERA }, async (device, _adapter, writes) => {
-            const camera = device as CameraToIoBroker;
+            const camera = asCamera(device);
             expect(camera.ptzAxes).to.deep.equal(['pan', 'tilt', 'zoom']);
 
             await camera.movePtzStep('pan', -1);
@@ -1092,7 +1100,7 @@ describe('CameraToIoBroker for the device manager card', () => {
 
     it('drops a step while the camera still moves and warns of any other refusal', async () => {
         await withCamera({ deviceType: CAMERA }, async (device, adapter, writes) => {
-            const camera = device as CameraToIoBroker;
+            const camera = asCamera(device);
             const refusals = (): string[] => adapter.warnings.filter(message => message.includes('refused'));
 
             writes.commandStatus = Status.Busy;
@@ -1109,7 +1117,7 @@ describe('CameraToIoBroker for the device manager card', () => {
 
     it('lists the presets with the labels of the preset state and moves to one', async () => {
         await withCamera({ deviceType: CAMERA }, async (device, _adapter, writes) => {
-            const camera = device as CameraToIoBroker;
+            const camera = asCamera(device);
             expect(camera.ptzPresets).to.deep.equal([
                 { value: '1', label: 'Door' },
                 { value: '2', label: 'Preset 2' },
@@ -1121,13 +1129,13 @@ describe('CameraToIoBroker for the device manager card', () => {
 
     it('names the motion state', async () => {
         await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
-            expect((device as CameraToIoBroker).motionStateId).to.equal(`${adapter.namespace}.${BASE_ID}.motion`);
+            expect(asCamera(device).motionStateId).to.equal(`${adapter.namespace}.${BASE_ID}.motion`);
         });
     }).timeout(20000);
 
     it('has no buttons, presets or motion without pan-tilt-zoom and zones', async () => {
         await withCamera({ deviceType: CAMERA, ptzAndZones: false }, async device => {
-            const camera = device as CameraToIoBroker;
+            const camera = asCamera(device);
             expect(camera.ptzAxes).to.deep.equal([]);
             expect(camera.ptzPresets).to.equal(undefined);
             expect(camera.motionStateId).to.equal(undefined);

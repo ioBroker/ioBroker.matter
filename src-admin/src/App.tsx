@@ -76,6 +76,10 @@ for (let i = 0x8000; i <= 0x801f; i++) {
     productIDs.push(`0x${i.toString(16)}`);
 }
 
+function isModernTheme(theme: IobTheme): boolean {
+    return theme.name === 'modernLight' || theme.name === 'modernDark';
+}
+
 const styles = {
     tabContent: {
         padding: 10,
@@ -87,12 +91,13 @@ const styles = {
         height: 'calc(100% - 48px - 20px)',
         overflow: 'auto',
     },
-    selected: (theme: IobTheme) => ({
-        color: theme.palette.mode === 'dark' ? undefined : '#FFF !important',
-    }),
-    indicator: (theme: IobTheme) => ({
-        backgroundColor: theme.palette.mode === 'dark' ? theme.palette.secondary.main : '#FFF',
-    }),
+    // The modern themes have a white (paper) AppBar and color the active tab themselves.
+    selected: (theme: IobTheme): React.CSSProperties =>
+        isModernTheme(theme) ? {} : { color: theme.palette.mode === 'dark' ? undefined : '#FFF !important' },
+    indicator: (theme: IobTheme): React.CSSProperties =>
+        isModernTheme(theme)
+            ? {}
+            : { backgroundColor: theme.palette.mode === 'dark' ? theme.palette.secondary.main : '#FFF' },
 } as const satisfies Record<string, React.CSSProperties | ((_theme: IobTheme) => React.CSSProperties)>;
 
 interface AppState extends GenericAppState {

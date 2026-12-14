@@ -279,14 +279,14 @@ export class CameraService implements CameraNodeAccess {
     }
 
     /**
-     * Takes a snapshot in the best resolution the camera offers, for the snapshot state of a camera. It shares the
-     * camera's snapshot streams with the admin pages.
+     * Takes a snapshot in the best resolution the camera offers, for the snapshot state and the device manager card of
+     * a camera. It shares the camera's snapshot streams with the admin pages. `codec` limits it to one image codec.
      */
-    async snapshot(nodeId: NodeId, endpointId: EndpointNumber): Promise<SnapshotResult> {
+    async snapshot(nodeId: NodeId, endpointId: EndpointNumber, codec?: number): Promise<SnapshotResult> {
         if (this.#state !== 'open') {
             throw new Error('Camera support is stopped');
         }
-        return this.#manager.snapshot({ nodeId, endpointId });
+        return this.#manager.snapshot({ nodeId, endpointId, codec });
     }
 
     /** Ends the sessions of one admin page (`owner`). */

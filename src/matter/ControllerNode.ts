@@ -1218,13 +1218,16 @@ class Controller implements GeneralNode {
         return service.handleMessage(command, message);
     }
 
-    /** Takes a snapshot of a camera endpoint of a paired node, for its snapshot state. */
-    async captureCameraSnapshot(nodeId: NodeId, endpointId: EndpointNumber): Promise<SnapshotResult> {
+    /**
+     * Takes a snapshot of a camera endpoint of a paired node, for its snapshot state and its device manager card.
+     * `codec` limits it to one image codec.
+     */
+    async captureCameraSnapshot(nodeId: NodeId, endpointId: EndpointNumber, codec?: number): Promise<SnapshotResult> {
         const service = this.#cameraService;
         if (service === undefined) {
             throw new Error('Camera support is not available. Is the controller running?');
         }
-        return service.snapshot(nodeId, endpointId);
+        return service.snapshot(nodeId, endpointId, codec);
     }
 
     /** Ends the camera live views of one admin page (`owner`). */

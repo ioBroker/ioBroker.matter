@@ -88,4 +88,13 @@ export class SpeakerToIoBroker extends GenericElectricityDataDeviceToIoBroker {
     get ioBrokerDevice(): Volume {
         return this.#ioBrokerDevice;
     }
+
+    /** The states of the volume (percent) and the mute, for the player of the device manager; absent ones undefined. */
+    get playerStateIds(): { volume?: string; mute?: string } {
+        const properties = this.#ioBrokerDevice.getProperties() as Partial<Record<PropertyType, { write?: string }>>;
+        return {
+            volume: properties[PropertyType.Level]?.write,
+            mute: properties[PropertyType.Mute]?.write,
+        };
+    }
 }

@@ -98,6 +98,15 @@ const PTZ_ZOOM_MIN = 1;
 /** Writes to several axes within this time go to the camera as one move, as it refuses a move while it moves. */
 const PTZ_COLLECT_MS = 100;
 
+/** A step of the arrow and zoom buttons of the device manager is this part of the range of the axis. */
+const PTZ_STEPS = 20;
+
+/** The field of `MptzRelativeMove` for each axis. */
+const PTZ_DELTA_FIELDS = { pan: 'panDelta', tilt: 'tiltDelta', zoom: 'zoomDelta' } as const satisfies Record<
+    PtzField,
+    keyof CameraAvSettingsUserLevelManagement.MptzRelativeMoveRequest
+>;
+
 interface Limits {
     min?: number;
     max?: number;
@@ -388,7 +397,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
             this.enableCustomStateForAttribute('ptzPreset', {
                 // Unknown presets keep the stored list until the first report, rather than emptying it
                 common: ptz.mptzPresets === undefined ? undefined : { states: presetStates(ptz.mptzPresets) },
-                changeHandler: value => this.#moveToPreset(value),
+                changeHandler: value => this.moveToPreset(value),
             });
             this.registerStateChangeHandlerForAttribute({
                 endpointId,
@@ -470,7 +479,8 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         }
     }
 
-    async #moveToPreset(value: unknown): Promise<void> {
+    /** Moves the camera to the preset with the id `value`. Never rejects; a refusal is logged. */
+    async moveToPreset(value: unknown): Promise<void> {
         const presetId = integerOf(value, { values: this.#presetIds });
         if (presetId === undefined) {
             this.#adapter.log.warn(`${this.name}: the camera has no preset ${JSON.stringify(value)}`);
@@ -641,6 +651,88 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         } catch (error) {
             this.#adapter.log.warn(`Cannot take a snapshot of ${this.name}: ${errorText(error)}`);
         }
+    }
+
+    /** Whether the camera takes JPEG snapshots, the image codec every browser shows. */
+    get hasJpegSnapshots(): boolean {
+        if (!this.cameraSupport?.snapshot) {
+            return false;
+        }
+        const capabilities = this.appEndpoint.maybeStateOf(CameraAvStreamManagementClient)?.snapshotCapabilities ?? [];
+        return capabilities.some(({ imageCodec }) => imageCodec === CameraAvStreamManagement.ImageCodec.Jpeg);
+    }
+
+    /**
+     * Takes a JPEG snapshot for the card of the device manager and returns it as a `data:` URL. Unlike
+     * {@link takeSnapshot} it stores no file. Rejects when the camera cannot take it.
+     */
+    async takePicture(): Promise<string> {
+        const nodeId = this.node.state.commissioning.peerAddress?.nodeId;
+        const controller = this.#adapter.controllerNode;
+        if (nodeId === undefined || controller === undefined) {
+            throw new Error('the controller is not running');
+        }
+        const snapshot = await controller.captureCameraSnapshot(
+            nodeId,
+            this.appEndpoint.number,
+            CameraAvStreamManagement.ImageCodec.Jpeg,
+        );
+        return `data:image/jpeg;base64,${Buffer.from(snapshot.data).toString('base64')}`;
+    }
+
+    /** The axes the camera moves mechanically, for the arrow and zoom buttons of the device manager. */
+    get ptzAxes(): PtzField[] {
+        const features = this.appEndpoint.behaviors.typeFor(CameraAvSettingsUserLevelManagementClient)?.features;
+        if (features === undefined || !this.appEndpoint.maybeStateOf(CameraAvSettingsUserLevelManagementClient)) {
+            return [];
+        }
+        return PTZ_AXES.filter(({ feature }) => features[feature]).map(({ field }) => field);
+    }
+
+    /**
+     * Moves the camera one step on an axis: a {@link PTZ_STEPS}th of its range, at least 1. The device manager sends a
+     * step every 400 ms while its button is held, and the camera refuses a move while it still moves: such a step is
+     * dropped. Never rejects; any other refusal is logged.
+     */
+    async movePtzStep(field: PtzField, direction: 1 | -1): Promise<void> {
+        const axis = PTZ_AXES.find(axis => axis.field === field);
+        const ptz = this.appEndpoint.maybeStateOf(CameraAvSettingsUserLevelManagementClient);
+        if (axis === undefined || ptz === undefined || this.#destroyed) {
+            return;
+        }
+        const min = axis.min === undefined ? PTZ_ZOOM_MIN : numberOrUndefined(ptz[axis.min]);
+        const max = numberOrUndefined(ptz[axis.max]);
+        const step =
+            min !== undefined && max !== undefined && max > min ? Math.max(1, Math.round((max - min) / PTZ_STEPS)) : 1;
+        const delta = direction * step;
+        try {
+            await this.appEndpoint
+                .commandsOf(CameraAvSettingsUserLevelManagementClient)
+                .mptzRelativeMove({ [PTZ_DELTA_FIELDS[field]]: delta });
+        } catch (error) {
+            if (StatusResponseError.of(error)?.code === Status.Busy) {
+                this.#adapter.log.debug(
+                    `${this.name}: the camera is still moving, the step ${field} ${delta} is dropped`,
+                );
+                return;
+            }
+            this.#warnRefused(`move ${field} by ${delta}`, error);
+        }
+    }
+
+    /** The presets of the camera with the labels of the preset state; undefined if it has no presets. */
+    get ptzPresets(): { value: string; label: string }[] | undefined {
+        const features = this.appEndpoint.behaviors.typeFor(CameraAvSettingsUserLevelManagementClient)?.features;
+        if (!features?.mechanicalPresets) {
+            return undefined;
+        }
+        const presets = this.appEndpoint.maybeStateOf(CameraAvSettingsUserLevelManagementClient)?.mptzPresets;
+        return Object.entries(presetStates(presets)).map(([value, label]) => ({ value, label }));
+    }
+
+    /** The state that is true while the camera sees motion, if the camera reports motion. */
+    get motionStateId(): string | undefined {
+        return this.#ioBrokerDevice.getCustomStateId('motion');
     }
 
     async #deleteFile(fileName: string): Promise<void> {

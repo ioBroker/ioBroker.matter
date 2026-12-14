@@ -191,6 +191,8 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) The selected tab in the instance settings is visible again with the modern light theme of admin (#992)
+* (@GermanBluefox) Device manager: a camera shows its picture on its card (JPEG snapshots), with buttons to pan, tilt and zoom, its presets and its motion. A speaker shows its volume and mute as a player. This needs a GUI with `@iobroker/dm-gui-components` 10.2 or newer; older ones show these as ordinary controls
+* (@GermanBluefox) Updated `@iobroker/dm-utils` to 3.3.0 and `@iobroker/dm-gui-components` to 10.2.0
 
 ### 1.4.1 (2026-12-13)
 * (@Apollon77) **IMPORTANT:** Node.js 22.19.0 or newer is required

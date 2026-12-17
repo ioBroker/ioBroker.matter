@@ -5,55 +5,14 @@ import { LevelControlClient, OnOffClient } from '@matter/main/behaviors';
 import {
     OnOffLevelCommands,
     onOffLevelTargetOf,
-    type OnOffLevelTarget,
+    type OnOffLevelOptions,
 } from '../src/matter/to-iobroker/OnOffLevelCommands';
 import {
     OnOffLevelMapping,
     type IoBrokerOnOffLevelStates,
     type MatterOnOffLevelState,
 } from '../src/matter/to-matter/OnOffLevelMapping';
-
-/** A remote Matter device that records the commands it receives and applies them to its reported state. */
-class FakeDevice implements OnOffLevelTarget {
-    readonly commands = new Array<string>();
-    onOff: boolean;
-    level: number | null;
-    readonly onOffCoupling: boolean;
-
-    constructor(onOff: boolean, level: number | null, onOffCoupling = true) {
-        this.onOff = onOff;
-        this.level = level;
-        this.onOffCoupling = onOffCoupling;
-    }
-
-    hasOnOffCoupling(): boolean {
-        return this.onOffCoupling;
-    }
-
-    isOn(): boolean {
-        return this.onOff;
-    }
-    currentLevel(): number | null {
-        return this.level;
-    }
-    async on(): Promise<void> {
-        this.commands.push('on');
-        this.onOff = true;
-    }
-    async off(): Promise<void> {
-        this.commands.push('off');
-        this.onOff = false;
-    }
-    async moveToLevel(level: number, transitionTime: number | null): Promise<void> {
-        this.commands.push(`moveToLevel ${level} ${transitionTime}`);
-        this.level = level;
-    }
-    async moveToLevelWithOnOff(level: number, transitionTime: number | null): Promise<void> {
-        this.commands.push(`moveToLevelWithOnOff ${level} ${transitionTime}`);
-        this.level = level;
-        this.onOff = true;
-    }
-}
+import { FakeOnOffLevelDevice as FakeDevice } from './helpers/fakeOnOffLevelDevice';
 
 function commandsFor(
     device: FakeDevice,
@@ -154,6 +113,237 @@ describe('OnOffLevelCommands (controller: ioBroker states to Matter commands)', 
         expect(updates).to.deep.equal([50]);
         await commands.setLevel(75.5);
         expect(pump.commands).to.deep.equal(['off', 'on', 'moveToLevel 151 null']);
+    });
+});
+
+describe('OnOffLevelCommands with the ioBroker level (controller: lights)', () => {
+    /** A light whose ioBroker level state takes the user writes and the level updates of the commands. */
+    function lightFor(
+        device: FakeDevice,
+        ioBrokerLevel: number | undefined = 50,
+        range = { min: 1, max: 254 },
+    ): {
+        commands: OnOffLevelCommands;
+        updates: number[];
+        ioBroker: { level: number | undefined };
+        userSetsLevel: (percent: number) => Promise<void>;
+    } {
+        const ioBroker = { level: ioBrokerLevel };
+        const updates = new Array<number>();
+        const commands = new OnOffLevelCommands(
+            device,
+            LightingLevel,
+            async percent => {
+                updates.push(percent);
+                ioBroker.level = percent;
+            },
+            range,
+            { ioBrokerLevel: () => ioBroker.level },
+        );
+        const userSetsLevel = async (percent: number): Promise<void> => {
+            ioBroker.level = percent;
+            await commands.setLevel(percent);
+        };
+        return { commands, updates, ioBroker, userSetsLevel };
+    }
+
+    it('turns the device off for level 0 and keeps the level state at 0', async () => {
+        const device = new FakeDevice(true, 127);
+        const { updates, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        expect(device.commands).to.deep.equal(['off']);
+        expect(device.level).to.equal(127);
+        expect(updates).to.deep.equal([0]);
+    });
+
+    it('converts level reports to 0 while the level state is 0 and the device is off', async () => {
+        const device = new FakeDevice(true, 127);
+        const { commands, userSetsLevel } = lightFor(device);
+        expect(commands.levelPercent(127)).to.equal(50);
+        await userSetsLevel(0);
+        expect(commands.levelPercent(127)).to.equal(0);
+    });
+
+    it('keeps a stored level state of 0 for reports of a device that is off, as after an adapter restart', async () => {
+        const device = new FakeDevice(false, 127);
+        const { commands } = lightFor(device, 0);
+        expect(commands.levelPercent(127)).to.equal(0);
+        await commands.setPower(true);
+        expect(device.commands).to.deep.equal(['moveToLevelWithOnOff 254 null']);
+    });
+
+    it('converts level reports normally while the level state has no value', async () => {
+        const device = new FakeDevice(false, 127);
+        const { commands } = lightFor(device, undefined);
+        expect(commands.levelPercent(127)).to.equal(50);
+        await commands.setPower(true);
+        expect(device.commands).to.deep.equal(['on']);
+    });
+
+    it('moves the device to 100 % for power true after level 0', async () => {
+        const device = new FakeDevice(true, 127);
+        const { commands, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        await commands.setPower(true);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevelWithOnOff 254 null']);
+        expect(commands.levelPercent(254)).to.equal(100);
+    });
+
+    it('sends only On for power true after power false, so the device restores its level', async () => {
+        const device = new FakeDevice(true, 127);
+        const { commands, updates } = lightFor(device);
+        await commands.setPower(false);
+        expect(commands.levelPercent(127)).to.equal(50);
+        await commands.setPower(true);
+        expect(device.commands).to.deep.equal(['off', 'on']);
+        expect(updates).to.deep.equal([]);
+    });
+
+    it('turns on at the new level for a level above 0 after level 0', async () => {
+        const device = new FakeDevice(true, 127);
+        const { commands, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        await userSetsLevel(30);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevelWithOnOff 76 null']);
+        expect(commands.levelPercent(76)).to.equal(30);
+
+        await commands.setPower(false);
+        await commands.setPower(true);
+        expect(device.commands.slice(2)).to.deep.equal(['off', 'on']);
+    });
+
+    it('keeps level reports at 0 while the Off fades and OnOff is still reported on', async () => {
+        const device = new FakeDevice(true, 127);
+        device.offFades = true;
+        const { commands, updates, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        expect(commands.levelPercent(25)).to.equal(0);
+
+        await commands.setPower(true);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevelWithOnOff 254 null']);
+        expect(updates).to.deep.equal([0, 100]);
+        expect(commands.levelPercent(254)).to.equal(100);
+        await commands.deviceOnOffChanged(true);
+        expect(updates).to.deep.equal([0, 100]);
+    });
+
+    it('turns the device on at a level above 0 written while the Off fades', async () => {
+        const device = new FakeDevice(true, 127);
+        device.offFades = true;
+        const { commands, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        await userSetsLevel(30);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevelWithOnOff 76 null']);
+        expect(commands.levelPercent(76)).to.equal(30);
+    });
+
+    it('ends the hold after the Off fade with the OnOff report, so a device on again shows its level', async () => {
+        const device = new FakeDevice(true, 127);
+        const { commands, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        await commands.deviceOnOffChanged(false);
+        expect(commands.levelPercent(127)).to.equal(0);
+        device.onOff = true;
+        expect(commands.levelPercent(127)).to.equal(50);
+    });
+
+    it('does not hold level reports of a device that was already off at the level 0 write once it is on', async () => {
+        const device = new FakeDevice(false, 127);
+        const { commands, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        device.onOff = true;
+        expect(commands.levelPercent(127)).to.equal(50);
+    });
+
+    it('runs a power true after the level 0 write whose Off still runs, and turns the device on at MaxLevel', async () => {
+        const device = new FakeDevice(true, 127);
+        const { commands, updates, userSetsLevel } = lightFor(device);
+        let finishOff: () => void = () => undefined;
+        const off = device.off.bind(device);
+        device.off = async () => {
+            await off();
+            await new Promise<void>(resolve => (finishOff = resolve));
+        };
+        const levelZero = userSetsLevel(0);
+        const powerTrue = commands.setPower(true);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(device.commands).to.deep.equal(['off']);
+        finishOff();
+        await Promise.all([levelZero, powerTrue]);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevelWithOnOff 254 null']);
+        expect(updates).to.deep.equal([0, 100]);
+    });
+
+    it('keeps the hold for a power false while the Off of a level 0 write fades', async () => {
+        const device = new FakeDevice(true, 127);
+        device.offFades = true;
+        const { commands, updates, userSetsLevel } = lightFor(device);
+        await Promise.all([userSetsLevel(0), commands.setPower(false)]);
+        expect(device.commands).to.deep.equal(['off', 'off']);
+        expect(updates).to.deep.equal([0]);
+        expect(commands.levelPercent(25)).to.equal(0);
+
+        device.onOff = false;
+        await commands.deviceOnOffChanged(false);
+        expect(commands.levelPercent(127)).to.equal(0);
+    });
+
+    it('ends the hold when the Off of a level 0 write fails, and runs the next write', async () => {
+        const device = new FakeDevice(true, 127);
+        device.failing.add('off');
+        const { commands, updates, userSetsLevel } = lightFor(device);
+        let error: unknown;
+        await userSetsLevel(0).catch(e => (error = e));
+        expect(error).to.be.an('error');
+        expect(updates).to.deep.equal([]);
+        expect(commands.levelPercent(127)).to.equal(50);
+
+        await userSetsLevel(30);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevel 76 null']);
+    });
+
+    it('keeps the hold while the Off fades when the turn-on of a power true or level write fails', async () => {
+        const device = new FakeDevice(true, 127);
+        device.offFades = true;
+        const { commands, updates, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        device.failing.add('moveToLevelWithOnOff');
+        let errors = 0;
+        await commands.setPower(true).catch(() => errors++);
+        await userSetsLevel(30).catch(() => errors++);
+        expect(errors).to.equal(2);
+        expect(updates).to.deep.equal([0]);
+        expect(commands.levelPercent(127)).to.equal(0);
+    });
+
+    it('writes the percent of MaxLevel for power true after level 0', async () => {
+        const device = new FakeDevice(true, 127);
+        const { commands, updates, userSetsLevel } = lightFor(device, 50, { min: 1, max: 200 });
+        await userSetsLevel(0);
+        await commands.setPower(true);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevelWithOnOff 200 null']);
+        expect(updates).to.deep.equal([0, LightingLevel.toPercent(200)]);
+    });
+
+    it('writes the device level when something else turns the device on at level 0', async () => {
+        const device = new FakeDevice(true, 127);
+        const { commands, updates, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        device.onOff = true;
+        await commands.deviceOnOffChanged(true);
+        expect(updates).to.deep.equal([0, 50]);
+        device.onOff = false;
+        expect(commands.levelPercent(127)).to.equal(50);
+    });
+
+    it('ignores OnOff reports while the level state is above 0, or the device stays off', async () => {
+        const device = new FakeDevice(true, 127);
+        const { commands, updates, userSetsLevel } = lightFor(device);
+        await commands.deviceOnOffChanged(true);
+        await userSetsLevel(0);
+        await commands.deviceOnOffChanged(false);
+        expect(updates).to.deep.equal([0]);
+        expect(commands.levelPercent(127)).to.equal(0);
     });
 });
 

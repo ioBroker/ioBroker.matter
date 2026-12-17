@@ -18,7 +18,6 @@ export class DimmableToIoBroker extends GenericElectricityDataDeviceToIoBroker<D
         LightingLevel,
         percent => this.#ioBrokerDevice.updateLevel(percent),
         { min: 0, max: LightingLevel.MAX },
-        { ioBrokerLevel: () => this.#ioBrokerDevice.getSetLevel() },
     );
 
     constructor(
@@ -80,24 +79,18 @@ export class DimmableToIoBroker extends GenericElectricityDataDeviceToIoBroker<D
             clusterId: OnOff.id,
             attributeName: 'onOff',
         });
-        this.registerStateChangeHandlerForAttribute({
-            endpointId: this.appEndpoint.number,
-            clusterId: OnOff.id,
-            attributeName: 'onOff',
-            matterValueChanged: value => this.#onOffLevel.deviceOnOffChanged(value),
-        });
         this.enableDeviceTypeStateForAttribute(PropertyType.Level, {
             endpointId: this.appEndpoint.number,
             clusterId: LevelControl.id,
             attributeName: 'currentLevel',
             changeHandler: value => this.#onOffLevel.setLevel(value, this.#ioBrokerDevice.getTransitionTime()),
-            convertValue: value => this.#onOffLevel.levelPercent(value),
+            convertValue: value => LightingLevel.toPercent(value),
         });
         this.enableDeviceTypeStateForAttribute(PropertyType.LevelActual, {
             endpointId: this.appEndpoint.number,
             clusterId: LevelControl.id,
             attributeName: 'currentLevel',
-            convertValue: value => this.#onOffLevel.levelPercent(value),
+            convertValue: value => LightingLevel.toPercent(value),
         });
         return super.enableDeviceTypeStates();
     }

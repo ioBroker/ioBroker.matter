@@ -94,11 +94,6 @@ export class Dimmer extends ElectricityDataDevice {
         return (this.#getLevelState || this.#setLevelState)?.value;
     }
 
-    /** The SET level; unlike {@link getLevel} it is read from storage at start also for a controlled device. */
-    getSetLevel(): number | undefined {
-        return this.#setLevelState?.value;
-    }
-
     setLevel(value: number): Promise<void> {
         if (!this.#setLevelState) {
             throw new Error('Level state not found');

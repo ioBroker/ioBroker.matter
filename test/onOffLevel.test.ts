@@ -113,6 +113,7 @@ describe('OnOffLevelCommands (controller: ioBroker states to Matter commands)', 
         expect(updates).to.deep.equal([50]);
         await commands.setLevel(75.5);
         expect(pump.commands).to.deep.equal(['off', 'on', 'moveToLevel 151 null']);
+        expect(updates, 'the reports of the device confirm the level').to.deep.equal([50]);
     });
 });
 
@@ -314,6 +315,38 @@ describe('OnOffLevelCommands with the ioBroker level (controller: lights)', () =
         expect(errors).to.equal(2);
         expect(updates).to.deep.equal([0]);
         expect(commands.levelPercent(127)).to.equal(0);
+    });
+
+    it('ends at a level written right after level 0, so a following power true sends only On', async () => {
+        const device = new FakeDevice(true, 127);
+        device.offFades = true;
+        const { commands, updates, ioBroker, userSetsLevel } = lightFor(device);
+        await Promise.all([userSetsLevel(0), userSetsLevel(30)]);
+        expect(updates).to.deep.equal([0, 30]);
+        expect(ioBroker.level).to.equal(30);
+
+        await commands.setPower(true);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevelWithOnOff 76 null', 'on']);
+    });
+
+    it('writes a level above 0 that turns the device on while its level reports are still held at 0', async () => {
+        const device = new FakeDevice(true, 127);
+        device.offFades = true;
+        const { commands, updates, userSetsLevel } = lightFor(device);
+        await userSetsLevel(0);
+        let finishTurnOn: () => void = () => undefined;
+        const moveToLevelWithOnOff = device.moveToLevelWithOnOff.bind(device);
+        device.moveToLevelWithOnOff = async (level, transitionTime) => {
+            await moveToLevelWithOnOff(level, transitionTime);
+            await new Promise<void>(resolve => (finishTurnOn = resolve));
+        };
+        const levelWrite = userSetsLevel(30);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(commands.levelPercent(76)).to.equal(0);
+        finishTurnOn();
+        await levelWrite;
+        expect(updates).to.deep.equal([0, 30]);
+        expect(commands.levelPercent(76)).to.equal(30);
     });
 
     it('writes the percent of MaxLevel for power true after level 0', async () => {

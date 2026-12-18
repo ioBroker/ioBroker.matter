@@ -63,9 +63,10 @@ export interface LevelRange {
  * | power false                            | kept               |
  *
  * While level reports are held at 0, a power true turns the device on at MaxLevel and writes that level, because the
- * level the user chose was 0. A level > 0 while the flag is set turns the device on at that level, as for a device
- * that is off. A device turned on by something else writes its own level, see
- * {@link deviceOnOffChanged}. A power false keeps the level, so the next On restores it.
+ * level the user chose was 0. A level > 0 that turns the device on, also while the flag is set, writes that level,
+ * because the reports of the turn-on can arrive while they are still held at 0. Each write that changes the level
+ * state does so at its end, so with the writes in order the last write wins. A device turned on by something else
+ * writes its own level, see {@link deviceOnOffChanged}. A power false keeps the level, so the next On restores it.
  *
  * (*) MoveToLevelWithOnOff is used for a level above MinLevel when the LevelControl cluster has the OnOff feature,
  * which couples the command to OnOff (Matter 1.6.1, Level Control cluster § 1.6.4.1.2). It turns the device on
@@ -193,6 +194,9 @@ export class OnOffLevelCommands {
         } else {
             await this.#turnOnAt(level);
             this.#levelZeroOffPending = false;
+            if (this.#ioBrokerLevel !== undefined) {
+                await this.#updateIoBrokerLevel(this.#scale.toPercent(level));
+            }
         }
     }
 

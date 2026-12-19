@@ -199,7 +199,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Controller: Fixed the start with BLE enabled on a host without a Bluetooth adapter. BLE commissioning is then not available (#996)
 * (@Apollon77) Added custom cluster definitions for the Zimi (0x1522fc00, 0x1522fc01) and Heiman clusters, and updated the Aqara Lighting, Yeelight and Apple thermostat definitions
 * (@Apollon77) Controller: Fixed writing raw cluster attribute states and invoking raw command states with structs, lists and octet strings (as hex text). The value a raw state shows for these can be written back unchanged; invalid input is logged and not sent
-* (@Apollon77) Controller: Fixed raw 64-bit attribute values above 2^53 that showed NaN; such a state switches to type mixed and shows the exact value as text
+* (@Apollon77) Controller: Fixed raw 64-bit attribute values from 2^32 on that showed NaN. A value beyond ±(2^53 - 1) switches the state to type mixed and shows the exact value as text
 
 ### 1.4.1 (2026-12-13)
 * (@Apollon77) **IMPORTANT:** Node.js 22.19.0 or newer is required

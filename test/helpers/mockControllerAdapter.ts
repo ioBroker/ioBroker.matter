@@ -33,6 +33,8 @@ export class MockControllerAdapter {
     readonly debugs = new Array<string>();
     readonly infos = new Array<string>();
     readonly warns = new Array<string>();
+    /** Writes whose value does not have the `common.type` of the state, which js-controller warns about */
+    readonly typeMismatches = new Array<string>();
     readonly #timers = new Set<NodeJS.Timeout>();
 
     readonly log = {
@@ -125,6 +127,14 @@ export class MockControllerAdapter {
             typeof value === 'object' && value !== null && 'val' in value
                 ? ({ ack: true, ts: Date.now(), ...(value as object) } as ioBroker.State)
                 : ({ val: value as ioBroker.StateValue, ack: ack ?? true, ts: Date.now() } as ioBroker.State);
+        const type = this.objects.get(key)?.common.type;
+        if (
+            (type === 'number' || type === 'string' || type === 'boolean') &&
+            state.val !== null &&
+            typeof state.val !== type
+        ) {
+            this.typeMismatches.push(`${key}: ${typeof state.val} for ${type}`);
+        }
         this.states.set(key, state);
         await SubscribeManager.observer(this.#fullId(key), state);
     }

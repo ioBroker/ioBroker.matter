@@ -433,7 +433,7 @@ describe('64-bit raw attribute states (controller)', () => {
                 try {
                     await node.applyConfiguration(configuration, true);
                     expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('number');
-                    expect(adapter.objects.get(breadcrumbId)?.common.desc).to.contain('beyond ±2^53');
+                    expect(adapter.objects.get(breadcrumbId)?.common.desc).to.contain('beyond ±(2^53 - 1)');
                     expect(adapter.states.get(breadcrumbId)?.val).to.equal(5);
                     expect(adapter.objects.get(activePowerId)?.common.type).to.equal('number');
                     expect(adapter.states.get(activePowerId)?.val).to.equal(null);
@@ -444,6 +444,7 @@ describe('64-bit raw attribute states (controller)', () => {
 
                     expect(adapter.objects.get(vendorIdId)?.common.type, 'a 16-bit integer').to.equal('number');
                     expect(adapter.states.get(vendorIdId)?.val).to.equal(4442);
+                    expect(adapter.typeMismatches).to.deep.equal([]);
                 } finally {
                     await node.destroy();
                 }
@@ -466,6 +467,7 @@ describe('64-bit raw attribute states (controller)', () => {
                     await reportBreadcrumb(node, peer, 7);
                     expect(adapter.objects.get(breadcrumbId)?.common.type, 'after a small value').to.equal('mixed');
                     expect(adapter.states.get(breadcrumbId)?.val).to.equal(7);
+                    expect(adapter.typeMismatches).to.deep.equal([]);
                 } finally {
                     await node.destroy();
                 }
@@ -482,16 +484,18 @@ describe('64-bit raw attribute states (controller)', () => {
                     await first.applyConfiguration(configuration, true);
                     await reportBreadcrumb(first, peer, UINT64_MAX);
                     expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('mixed');
+                    expect(adapter.typeMismatches).to.deep.equal([]);
                 } finally {
                     await first.destroy();
                 }
-                Object.defineProperty(peer.endpoints.for(0), 'stateOf', { value: undefined, configurable: true });
+                Reflect.deleteProperty(peer.endpoints.for(0), 'stateOf');
                 // A new instance has no memory of the change; only the object says the state is mixed
                 const second = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
                 try {
                     await second.applyConfiguration(configuration, true);
                     expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('mixed');
                     expect(adapter.states.get(breadcrumbId)?.val).to.equal(5);
+                    expect(adapter.typeMismatches).to.deep.equal([]);
                 } finally {
                     await second.destroy();
                 }
@@ -516,6 +520,7 @@ describe('64-bit raw attribute states (controller)', () => {
                     await send(adapter, breadcrumbId, '42');
                     expect(adapter.warns).to.deep.equal([]);
                     expect(writes).to.deep.equal([{ breadcrumb: UINT64_MAX }, { breadcrumb: 7 }, { breadcrumb: 42 }]);
+                    expect(adapter.typeMismatches).to.deep.equal([]);
                 } finally {
                     await node.destroy();
                 }

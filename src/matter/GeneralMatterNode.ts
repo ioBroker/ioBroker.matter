@@ -1539,7 +1539,11 @@ export class GeneralMatterNode {
                     common: {
                         name: attrName,
                         role: 'state',
-                        type: targetType,
+                        // A report since the type was determined may have made the state mixed
+                        type:
+                            this.#attributeTypeMap.get(
+                                this.#getAttributeMapId(endpoint.number, clusterId, attributeId),
+                            ) ?? targetType,
                         read: true,
                         write: writeModel !== undefined,
                         states: targetStates,
@@ -1884,7 +1888,11 @@ export class GeneralMatterNode {
         );
     }
 
-    #formatAttributeServerValue(_endpointId: number, attributeValue: any, targetType: ioBroker.CommonType): string {
+    #formatAttributeServerValue(
+        _endpointId: number,
+        attributeValue: any,
+        targetType: ioBroker.CommonType,
+    ): ioBroker.StateValue {
         let value: any;
         if (attributeValue === null || attributeValue === undefined) {
             value = null;

@@ -62,6 +62,13 @@ export interface CameraVideoHints {
     osd_enabled?: boolean;
 }
 
+export interface CameraRateDistortionPoint {
+    /** Video codec name, e.g. "H264". */
+    codec: string;
+    resolution: CameraResolution;
+    min_bit_rate: number;
+}
+
 export interface CameraSnapshotCapability {
     resolution: CameraResolution;
     max_frame_rate: number;
@@ -81,6 +88,7 @@ export interface CameraCapabilitiesResult {
     video: {
         sensor?: CameraResolution;
         min_viewport?: CameraResolution;
+        rate_distortion_points: CameraRateDistortionPoint[];
         codecs: string[];
     };
     audio: {

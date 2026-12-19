@@ -250,5 +250,16 @@
     "Take a snapshot": "拍摄快照",
     "Open the Matter adapter settings to see the camera.": "打开 Matter 适配器设置以查看摄像头。",
     "Bridge \"%s\"": "网桥 \"%s\"",
-    "Device \"%s\"": "设备 \"%s\""
+    "Device \"%s\"": "设备 \"%s\"",
+    "Pan left": "向左转动",
+    "Pan right": "向右转动",
+    "Tilt up": "向上倾斜",
+    "Tilt down": "向下倾斜",
+    "Zoom in": "放大",
+    "Zoom out": "缩小",
+    "Preset": "预置位",
+    "Motion detected": "检测到移动",
+    "No motion": "无移动",
+    "Volume": "音量",
+    "Mute": "静音"
 }

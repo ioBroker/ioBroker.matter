@@ -250,5 +250,16 @@
     "Take a snapshot": "Prendre un instantané",
     "Open the Matter adapter settings to see the camera.": "Ouvrez les paramètres de l'adaptateur Matter pour voir la caméra.",
     "Bridge \"%s\"": "Pont \"%s\"",
-    "Device \"%s\"": "Appareil \"%s\""
+    "Device \"%s\"": "Appareil \"%s\"",
+    "Pan left": "Pivoter à gauche",
+    "Pan right": "Pivoter à droite",
+    "Tilt up": "Incliner vers le haut",
+    "Tilt down": "Incliner vers le bas",
+    "Zoom in": "Zoom avant",
+    "Zoom out": "Zoom arrière",
+    "Preset": "Préréglage",
+    "Motion detected": "Mouvement détecté",
+    "No motion": "Aucun mouvement",
+    "Volume": "Volume",
+    "Mute": "Couper le son"
 }

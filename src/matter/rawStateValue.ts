@@ -55,9 +55,22 @@ export function describeRawStateInput(schema: Schema): string | undefined {
             return `Accepts ${describeExpected(metatype, nullable)}. Octet strings inside are hex strings like "0a1b", 64-bit integers may be decimal strings.`;
         case Metatype.bytes:
             return `Accepts ${describeExpected(metatype, nullable)}.`;
+        case Metatype.integer:
+            return schema instanceof ValueModel && is64BitInteger(schema)
+                ? `Accepts an integer as decimal text or a number${nullable ? ', or null' : ''}.`
+                : undefined;
         default:
             return undefined;
     }
+}
+
+/**
+ * Whether `model` is a 64-bit integer, whose values a JavaScript number cannot always hold exactly; matter.js may give
+ * such a value as a bigint. Also true for the types derived from the 64-bit base types, like `epoch-us`, `node-id` or
+ * `power-mW`.
+ */
+export function is64BitInteger(model: ValueModel): boolean {
+    return model.effectiveMetatype === Metatype.integer && model.primitiveBase?.byteSize === 8;
 }
 
 /**

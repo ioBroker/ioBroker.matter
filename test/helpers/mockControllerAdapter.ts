@@ -32,6 +32,7 @@ export class MockControllerAdapter {
     readonly errors = new Array<string>();
     readonly debugs = new Array<string>();
     readonly infos = new Array<string>();
+    readonly warns = new Array<string>();
     readonly #timers = new Set<NodeJS.Timeout>();
 
     readonly log = {
@@ -42,7 +43,9 @@ export class MockControllerAdapter {
         info: (message: string): void => {
             this.infos.push(message);
         },
-        warn: (): void => {},
+        warn: (message: string): void => {
+            this.warns.push(message);
+        },
         error: (message: string): void => {
             this.errors.push(message);
         },

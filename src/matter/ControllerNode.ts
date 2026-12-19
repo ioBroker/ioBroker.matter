@@ -66,6 +66,7 @@ import type {
 } from '../ioBrokerTypes';
 import { DEFAULT_CREDENTIAL_ID } from '../ioBrokerTypes';
 import { hasAnyCommissioningCredential, resolveThreadCredential, resolveWifiCredential } from './credentialResolver';
+import { parseHciId } from './hciId';
 import {
     BorderRouterRegistry,
     type BorderRouterEntry,
@@ -236,9 +237,13 @@ class Controller implements GeneralNode {
         if (this.#parameters.ble) {
             if (hasAnyCommissioningCredential(this.#parameters)) {
                 this.#adapter.matterEnvironment.vars.set('ble.enable', true);
-                const hciId = this.#parameters.hciId === undefined ? undefined : parseInt(this.#parameters.hciId);
-                if (hciId !== undefined && (hciId >= 0 || hciId <= 255)) {
+                const hciId = parseHciId(this.#parameters.hciId);
+                if (hciId !== undefined) {
                     this.#adapter.matterEnvironment.vars.set('ble.hci.id', hciId);
+                } else if (this.#parameters.hciId?.trim()) {
+                    this.#adapter.log.warn(
+                        `The HCI id "${this.#parameters.hciId}" is not a number from 0 to 255. The default Bluetooth adapter is used.`,
+                    );
                 }
                 this.#useBle = true;
             } else {

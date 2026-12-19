@@ -195,6 +195,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@GermanBluefox) Updated `@iobroker/dm-utils` to 3.3.0 and `@iobroker/dm-gui-components` to 10.2.0
 * (@Apollon77) Controller: setting the level of a light to 0 turns it off and the level stays 0. Switching it on then sets the maximum level; switching off with the power state keeps the level
 * (@Apollon77) Controller: a level above 0 written right after switching a device off turns it on again, also for pumps and speakers
+* (@Apollon77) Controller: an HCI id outside 0 to 255 is no longer passed to BLE; a warning names it and the default Bluetooth adapter is used
 * (@Apollon77) Controller: Fixed the start with BLE enabled on a host without a Bluetooth adapter. BLE commissioning is then not available (#996)
 * (@Apollon77) Added custom cluster definitions for the Zimi (0x1522fc00, 0x1522fc01) and Heiman clusters, and updated the Aqara Lighting, Yeelight and Apple thermostat definitions
 

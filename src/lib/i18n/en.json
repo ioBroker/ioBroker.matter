@@ -250,5 +250,16 @@
     "Take a snapshot": "Take a snapshot",
     "Open the Matter adapter settings to see the camera.": "Open the Matter adapter settings to see the camera.",
     "Bridge \"%s\"": "Bridge \"%s\"",
-    "Device \"%s\"": "Device \"%s\""
+    "Device \"%s\"": "Device \"%s\"",
+    "Pan left": "Pan left",
+    "Pan right": "Pan right",
+    "Tilt up": "Tilt up",
+    "Tilt down": "Tilt down",
+    "Zoom in": "Zoom in",
+    "Zoom out": "Zoom out",
+    "Preset": "Preset",
+    "Motion detected": "Motion detected",
+    "No motion": "No motion",
+    "Volume": "Volume",
+    "Mute": "Mute"
 }

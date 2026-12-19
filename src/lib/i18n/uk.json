@@ -250,5 +250,16 @@
     "Take a snapshot": "Зробити знімок",
     "Open the Matter adapter settings to see the camera.": "Відкрийте налаштування адаптера Matter, щоб побачити камеру.",
     "Bridge \"%s\"": "Міст \"%s\"",
-    "Device \"%s\"": "Пристрій \"%s\""
+    "Device \"%s\"": "Пристрій \"%s\"",
+    "Pan left": "Повернути ліворуч",
+    "Pan right": "Повернути праворуч",
+    "Tilt up": "Нахилити вгору",
+    "Tilt down": "Нахилити вниз",
+    "Zoom in": "Наблизити",
+    "Zoom out": "Віддалити",
+    "Preset": "Передустановка",
+    "Motion detected": "Виявлено рух",
+    "No motion": "Немає руху",
+    "Volume": "Гучність",
+    "Mute": "Вимкнути звук"
 }

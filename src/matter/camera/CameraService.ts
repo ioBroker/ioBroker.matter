@@ -77,6 +77,11 @@ export function isCameraOwner(value: unknown): value is string {
 /** The answer to a camera message: `result` as in the matterjs-server API, or its error with code and details. */
 export type CameraMessageResponse = { result: unknown } | { error: string; errorCode: number; details?: string };
 
+/** What {@link CameraService.snapshot} asks of the camera. */
+export interface SnapshotOptions {
+    codec?: number;
+}
+
 export interface CameraServiceOptions {
     requestor: Endpoint<CameraControllerEndpoint>;
     fabricIndex: FabricIndex;
@@ -279,14 +284,15 @@ export class CameraService implements CameraNodeAccess {
     }
 
     /**
-     * Takes a snapshot in the best resolution the camera offers, for the snapshot state of a camera. It shares the
-     * camera's snapshot streams with the admin pages.
+     * Takes a snapshot in the best resolution the camera offers, for the snapshot state and the views of the device
+     * manager of a camera. It shares the camera's snapshot streams with the admin pages. `codec` limits it to one image
+     * codec.
      */
-    async snapshot(nodeId: NodeId, endpointId: EndpointNumber): Promise<SnapshotResult> {
+    async snapshot(nodeId: NodeId, endpointId: EndpointNumber, options: SnapshotOptions = {}): Promise<SnapshotResult> {
         if (this.#state !== 'open') {
             throw new Error('Camera support is stopped');
         }
-        return this.#manager.snapshot({ nodeId, endpointId });
+        return this.#manager.snapshot({ nodeId, endpointId, codec: options.codec });
     }
 
     /** Ends the sessions of one admin page (`owner`). */

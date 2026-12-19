@@ -250,5 +250,16 @@
     "Take a snapshot": "Schnappschuss aufnehmen",
     "Open the Matter adapter settings to see the camera.": "Öffnen Sie die Einstellungen des Matter-Adapters, um die Kamera zu sehen.",
     "Bridge \"%s\"": "Bridge \"%s\"",
-    "Device \"%s\"": "Gerät \"%s\""
+    "Device \"%s\"": "Gerät \"%s\"",
+    "Pan left": "Nach links schwenken",
+    "Pan right": "Nach rechts schwenken",
+    "Tilt up": "Nach oben neigen",
+    "Tilt down": "Nach unten neigen",
+    "Zoom in": "Hineinzoomen",
+    "Zoom out": "Herauszoomen",
+    "Preset": "Voreinstellung",
+    "Motion detected": "Bewegung erkannt",
+    "No motion": "Keine Bewegung",
+    "Volume": "Lautstärke",
+    "Mute": "Stummschalten"
 }

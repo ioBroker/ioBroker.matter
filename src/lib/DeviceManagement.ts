@@ -16,9 +16,12 @@ import type {
 import { DeviceManagement, ACTIONS } from '@iobroker/dm-utils';
 import { GeneralMatterNode, type NodeDetails } from '../matter/GeneralMatterNode';
 import { GenericDeviceToIoBroker } from '../matter/to-iobroker/GenericDeviceToIoBroker';
+import { CameraToIoBroker } from '../matter/to-iobroker/CameraToIoBroker';
+import { SpeakerToIoBroker } from '../matter/to-iobroker/SpeakerToIoBroker';
 import type { DeviceAction } from '@iobroker/dm-utils/build/types/base';
 import { inspect } from 'node:util';
 import { convertDataToJsonConfig } from './JsonConfigUtils';
+import { DeviceControls, type MatterDeviceControl } from './DeviceControls';
 import { logControllerEndpoint } from '../matter/ControllerEndpointStructureInspector';
 import { SpecificationVersion } from '@matter/main/types';
 import { ClientNodePhysicalProperties, CommissioningClient, isObject } from '@matter/main';
@@ -51,10 +54,12 @@ function strToBool(str: string): boolean | null {
 
 class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
     #adapter: MatterAdapter;
+    readonly #controls: DeviceControls;
 
     constructor(adapter: MatterAdapter) {
         super(adapter);
         this.#adapter = adapter;
+        this.#controls = new DeviceControls(adapter);
     }
 
     async getInstanceInfo(): Promise<InstanceDetails> {
@@ -343,7 +348,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
 
         if (isEnabled) {
             let deviceCount = 0;
-            for (const device of ioNode.devices.values()) {
+            for (const [endpointId, device] of ioNode.devices) {
                 const deviceInfo = this.#getNodeDeviceEntries(
                     device,
                     id,
@@ -351,6 +356,8 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
                     isConnected,
                     connectionType,
                     backgroundColor,
+                    ioNode.icd !== undefined,
+                    () => this.#adapter.controllerNode?.nodes.get(id)?.devices.get(endpointId),
                 );
                 res.push(deviceInfo);
                 deviceCount++;
@@ -374,6 +381,8 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         nodeConnected: boolean,
         nodeConnectionType: ConfigConnectionType,
         backgroundColor: 'primary' | 'secondary',
+        sleepy: boolean,
+        current: () => GenericDeviceToIoBroker | undefined,
     ): DeviceInfo<string> {
         const icon = device.iconDeviceType;
         const data: DeviceInfo<string> = {
@@ -428,7 +437,30 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
             });
         }
 
+        const controls = this.#getDeviceControls(device, sleepy, current);
+        if (controls.length) {
+            data.controls = controls;
+        }
+
         return data;
+    }
+
+    /** `current` gives the device as the controller maps it now: a new configuration or a rebuild maps it again. */
+    #getDeviceControls(
+        device: GenericDeviceToIoBroker,
+        sleepy: boolean,
+        current: () => GenericDeviceToIoBroker | undefined,
+    ): MatterDeviceControl[] {
+        if (device instanceof CameraToIoBroker) {
+            return this.#controls.camera(() => {
+                const camera = current();
+                return camera instanceof CameraToIoBroker ? camera : undefined;
+            }, sleepy);
+        }
+        if (device instanceof SpeakerToIoBroker) {
+            return this.#controls.speaker(device);
+        }
+        return [];
     }
 
     async #handleEnableOrDisableNode(

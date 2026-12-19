@@ -193,6 +193,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@GermanBluefox) The selected tab in the instance settings is visible again with the modern light theme of admin (#992)
 * (@Apollon77) Controller: setting the level of a light to 0 turns it off and the level stays 0. Switching it on then sets the maximum level; switching off with the power state keeps the level
 * (@Apollon77) Controller: a level above 0 written right after switching a device off turns it on again, also for pumps and speakers
+* (@Apollon77) Controller: an HCI id outside 0 to 255 is no longer passed to BLE; a warning names it and the default Bluetooth adapter is used
 
 ### 1.4.1 (2026-12-13)
 * (@Apollon77) **IMPORTANT:** Node.js 22.19.0 or newer is required

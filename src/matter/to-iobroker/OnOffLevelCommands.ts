@@ -75,9 +75,10 @@ export interface LevelRange {
  * an On that restores a stored level, like the On of a pump (Device Library § 5.5.6.1, Table 4), from overwriting
  * the new level. A device that is off moves with its default transition time.
  *
- * A device counts as off from an Off this class sends until the device reports OnOff, because its last report can
- * still say on: the device reports OnOff after the command, and a light keeps OnOff true during its Off fade. A level
- * > 0 in that time turns the device on as in the "Device off" column.
+ * A device counts as off from an Off this class sends until the device reports a change of OnOff or this class turns
+ * it on, because its last report can still say on: the device reports OnOff after the command, and a light can keep
+ * OnOff true during its Off fade. A level above 0 in that time turns the device on as in the "Device off" column. An
+ * Off that fails keeps this state of an earlier Off.
  *
  * Power and level writes run one after another in the order they are called, so a write sees the state the previous
  * one left. A speaker passes "not muted" as power. The level is clamped to {@link levelRange}, which the converter sets
@@ -90,7 +91,7 @@ export class OnOffLevelCommands {
     readonly #ioBrokerLevel?: () => number | null | undefined;
     /** See the "Off pending" table of the class. */
     #levelZeroOffPending = false;
-    /** Set from an Off this class sends until the device reports OnOff or is turned on again. */
+    /** Whether the device counts as off after an Off this class sent, as the class describes. */
     #offSent = false;
     #writes: Promise<void> = Promise.resolve();
     levelRange: LevelRange;
@@ -223,11 +224,12 @@ export class OnOffLevelCommands {
     }
 
     async #off(): Promise<void> {
+        const offSentBefore = this.#offSent;
         this.#offSent = true;
         try {
             await this.#target.off();
         } catch (error) {
-            this.#offSent = false;
+            this.#offSent = offSentBefore;
             throw error;
         }
     }

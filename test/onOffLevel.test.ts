@@ -184,6 +184,37 @@ describe('OnOffLevelCommands after its own Off, while the last OnOff report stil
         ]);
     });
 
+    it('turns the device on for a level after a failed Off that followed a successful one', async () => {
+        const device = deviceAfterOff();
+        const { commands } = commandsFor(device);
+        await commands.setPower(false);
+        device.failing.add('off');
+        await commands.setPower(false).catch(() => undefined);
+        await commands.setLevel(30, 1000);
+        expect(device.commands).to.deep.equal(['off', 'off', 'moveToLevelWithOnOff 76 null']);
+    });
+
+    it('light: turns the light on for a level after level 0 and a failed power false', async () => {
+        const device = deviceAfterOff();
+        const ioBroker = { level: 50 };
+        const commands = new OnOffLevelCommands(
+            device,
+            LightingLevel,
+            async () => undefined,
+            { min: 1, max: 254 },
+            {
+                ioBrokerLevel: () => ioBroker.level,
+            },
+        );
+        ioBroker.level = 0;
+        await commands.setLevel(0);
+        device.failing.add('off');
+        await commands.setPower(false).catch(() => undefined);
+        ioBroker.level = 30;
+        await commands.setLevel(30, 1000);
+        expect(device.commands).to.deep.equal(['off', 'off', 'moveToLevelWithOnOff 76 null']);
+    });
+
     it('moves with the transition time after an Off that failed', async () => {
         const device = new FakeDevice(true, 127);
         device.failing.add('off');

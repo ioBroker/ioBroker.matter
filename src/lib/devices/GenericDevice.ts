@@ -473,6 +473,12 @@ export abstract class GenericDevice extends EventEmitter {
         return this.#properties;
     }
 
+    /** The states that read and write a property, if the device has it. */
+    getPropertyStateIds(type: PropertyType): { read?: string; write?: string } | undefined {
+        const property = this.#properties[type];
+        return property === undefined ? undefined : { read: property.read, write: property.write };
+    }
+
     /** The states the device reads, writes and follows, for the message `getStateUsages` */
     get stateIds(): DeviceStateIds {
         const read = new Set<string>();
@@ -796,6 +802,11 @@ export abstract class GenericDevice extends EventEmitter {
     /** Check if a custom state exists */
     hasCustomState(customPropertyName: string): boolean {
         return this.#customStates.has(customPropertyName);
+    }
+
+    /** The full ID of a custom state, if it exists */
+    getCustomStateId(customPropertyName: string): string | undefined {
+        return this.#customStates.get(customPropertyName)?.id;
     }
 
     /** Replaces the values an enum custom state lists, both in its object and for reading labels written to it. */

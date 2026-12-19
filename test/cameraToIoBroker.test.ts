@@ -92,6 +92,8 @@ interface CameraOptions {
     snapshot?: boolean;
     /** The ZoomMax attribute, which a camera with mechanical zoom must have. Default true. */
     zoomMax?: boolean;
+    /** The image codecs of the SnapshotCapabilities attribute; without it, the camera reports no capabilities. */
+    snapshotCodecs?: number[];
 }
 
 function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): void {
@@ -178,6 +180,17 @@ function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): 
             '27': 200, // SpeakerMaxLevel
             '28': 10, // SpeakerMinLevel
             '39': true, // StatusLightEnabled
+            ...(options.snapshotCodecs
+                ? {
+                      // SnapshotCapabilities
+                      '10': options.snapshotCodecs.map(imageCodec => ({
+                          resolution: { width: 640, height: 480 },
+                          maxFrameRate: 30,
+                          imageCodec,
+                          requiresEncodedPixels: false,
+                      })),
+                  }
+                : {}),
         },
         {
             audio: false,
@@ -192,7 +205,8 @@ function seedCamera(store: Store, fabricIndex: number, options: CameraOptions): 
             highDynamicRange: false,
             nightVision: true,
         },
-        [5, 9, 11],
+        // CaptureSnapshot (12) with the capabilities, as the snapshot of the device manager card requires it
+        options.snapshotCodecs ? [5, 9, 11, 12] : [5, 9, 11],
     );
     if (ptzAndZones) {
         seedPtzAndZones(store, ep, options.zoomMax ?? true);
@@ -288,7 +302,11 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
     });
 }
 
-interface SnapshotCall {
+interface SnapshotOptions {
+    codec?: number;
+}
+
+interface SnapshotCall extends SnapshotOptions {
     nodeId: bigint;
     endpointId: number;
 }
@@ -303,10 +321,10 @@ class CameraTestAdapter extends MockControllerAdapter {
     /** Models an adapter that is stopping, whose setTimeout returns no timer. */
     timersStopped = false;
     controllerNode?: {
-        captureCameraSnapshot: (nodeId: bigint, endpointId: number) => Promise<unknown>;
+        captureCameraSnapshot: (nodeId: bigint, endpointId: number, options?: SnapshotOptions) => Promise<unknown>;
     } = {
-        captureCameraSnapshot: async (nodeId: bigint, endpointId: number) => {
-            this.snapshotCalls.push({ nodeId, endpointId });
+        captureCameraSnapshot: async (nodeId: bigint, endpointId: number, options?: SnapshotOptions) => {
+            this.snapshotCalls.push({ nodeId, endpointId, ...options });
             if (this.snapshotFailure) {
                 throw this.snapshotFailure;
             }
@@ -1016,6 +1034,150 @@ describe('CameraToIoBroker (controller: Matter cameras to ioBroker states)', () 
 
             await report(device, OCCUPANCY_SENSING, 0, 'occupancy', { occupied: false });
             expect(adapter.valueOf(BASE_ID, 'motion')).to.equal(false);
+        });
+    }).timeout(20000);
+});
+
+/** The mapping as the camera it must be; fails the test if it is not one. */
+function asCamera(device: GenericDeviceToIoBroker): CameraToIoBroker {
+    if (!(device instanceof CameraToIoBroker)) {
+        throw new Error('not mapped as a camera');
+    }
+    return device;
+}
+
+describe('CameraToIoBroker for the device manager card', () => {
+    const JPEG = 0;
+    const HEIC = 1;
+
+    it('takes a JPEG picture as a data URL, without a file', async () => {
+        await withCamera({ deviceType: CAMERA, snapshotCodecs: [HEIC, JPEG] }, async (device, adapter) => {
+            const camera = asCamera(device);
+            expect(camera.hasJpegSnapshots).to.equal(true);
+
+            expect(await camera.takePicture()).to.equal('data:image/jpeg;base64,/9j/2Q==');
+            expect(adapter.snapshotCalls).to.deep.equal([{ nodeId: NODE_ID, endpointId: 1, codec: JPEG }]);
+            expect(adapter.files.size).to.equal(0);
+        });
+    }).timeout(20000);
+
+    it('shares a picture between the views while it is taken, and takes a new one after it', async () => {
+        await withCamera({ deviceType: CAMERA, snapshotCodecs: [JPEG] }, async (device, adapter) => {
+            const camera = asCamera(device);
+            await Promise.all([camera.takePicture(), camera.takePicture()]);
+            expect(adapter.snapshotCalls).to.have.length(1);
+            await camera.takePicture();
+            expect(adapter.snapshotCalls).to.have.length(2);
+        });
+    }).timeout(20000);
+
+    it('asks the camera again after a picture failed', async () => {
+        await withCamera({ deviceType: CAMERA, snapshotCodecs: [JPEG] }, async (device, adapter) => {
+            const camera = asCamera(device);
+            adapter.snapshotFailure = new Error('The camera is in privacy mode');
+            await camera.takePicture().catch(() => undefined);
+            adapter.snapshotFailure = undefined;
+            expect(await camera.takePicture()).to.equal('data:image/jpeg;base64,/9j/2Q==');
+            expect(adapter.snapshotCalls).to.have.length(2);
+        });
+    }).timeout(20000);
+
+    it('offers no picture for a camera that takes no JPEG snapshots', async () => {
+        await withCamera({ deviceType: CAMERA, snapshotCodecs: [HEIC] }, async device => {
+            expect(asCamera(device).hasJpegSnapshots).to.equal(false);
+        });
+        await withCamera({ deviceType: CAMERA }, async device => {
+            expect(asCamera(device).hasJpegSnapshots).to.equal(false);
+        });
+    }).timeout(20000);
+
+    it('rejects a picture the camera cannot take', async () => {
+        await withCamera({ deviceType: CAMERA, snapshotCodecs: [JPEG] }, async (device, adapter) => {
+            adapter.snapshotFailure = new Error('The camera is in privacy mode');
+            let error: unknown;
+            try {
+                await asCamera(device).takePicture();
+            } catch (e) {
+                error = e;
+            }
+            expect(error).to.be.instanceOf(Error).with.property('message', 'The camera is in privacy mode');
+        });
+    }).timeout(20000);
+
+    it('moves one step per button: a twentieth of the range of the axis, at least 1', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, _adapter, writes) => {
+            const camera = asCamera(device);
+            expect(camera.ptzAxes).to.deep.equal(['pan', 'tilt', 'zoom']);
+
+            await camera.movePtzStep('pan', -1);
+            await camera.movePtzStep('tilt', 1);
+            // Zoom 1 to 10: a twentieth rounds to 0, so the step is 1
+            await camera.movePtzStep('zoom', 1);
+            expect(writes.commands).to.deep.equal([
+                { name: 'mptzRelativeMove', request: { panDelta: -17 } },
+                { name: 'mptzRelativeMove', request: { tiltDelta: 9 } },
+                { name: 'mptzRelativeMove', request: { zoomDelta: 1 } },
+            ]);
+        });
+    }).timeout(20000);
+
+    it('drops a step while the camera still moves and warns of any other refusal', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, adapter, writes) => {
+            const camera = asCamera(device);
+            const refusals = (): string[] => adapter.warnings.filter(message => message.includes('refused'));
+
+            writes.commandStatus = Status.Busy;
+            expect(await camera.movePtzStep('pan', 1)).to.equal(true);
+            expect(refusals()).to.deep.equal([]);
+
+            writes.commandStatus = Status.Failure;
+            expect(await camera.movePtzStep('pan', 1)).to.equal(false);
+            expect(refusals()).to.have.length(1);
+            expect(refusals()[0]).to.include('move pan by 17');
+            expect(adapter.errors).to.deep.equal([]);
+        });
+    }).timeout(20000);
+
+    it('drops a step while the previous one still runs', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, _adapter, writes) => {
+            const camera = asCamera(device);
+            const steps = await Promise.all([camera.movePtzStep('pan', 1), camera.movePtzStep('pan', 1)]);
+            expect(steps).to.deep.equal([true, true]);
+            expect(writes.commands).to.deep.equal([{ name: 'mptzRelativeMove', request: { panDelta: 17 } }]);
+
+            await camera.movePtzStep('pan', 1);
+            expect(writes.commands).to.have.length(2);
+        });
+    }).timeout(20000);
+
+    it('lists the presets with the labels of the preset state and moves to one', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, _adapter, writes) => {
+            const camera = asCamera(device);
+            expect(camera.ptzPresets).to.deep.equal([
+                { value: '1', label: 'Door' },
+                { value: '2', label: 'Preset 2' },
+            ]);
+            expect(await camera.moveToPreset('2')).to.equal(true);
+            expect(writes.commands).to.deep.equal([{ name: 'mptzMoveToPreset', request: { presetId: 2 } }]);
+
+            expect(await camera.moveToPreset('7')).to.equal(false);
+            writes.commandStatus = Status.Failure;
+            expect(await camera.moveToPreset('1')).to.equal(false);
+        });
+    }).timeout(20000);
+
+    it('names the motion state', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, adapter) => {
+            expect(asCamera(device).motionStateId).to.equal(`${adapter.namespace}.${BASE_ID}.motion`);
+        });
+    }).timeout(20000);
+
+    it('has no buttons, presets or motion without pan-tilt-zoom and zones', async () => {
+        await withCamera({ deviceType: CAMERA, ptzAndZones: false }, async device => {
+            const camera = asCamera(device);
+            expect(camera.ptzAxes).to.deep.equal([]);
+            expect(camera.ptzPresets).to.equal(undefined);
+            expect(camera.motionStateId).to.equal(undefined);
         });
     }).timeout(20000);
 });

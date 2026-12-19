@@ -101,12 +101,6 @@ const PTZ_COLLECT_MS = 100;
 /** A step of the arrow and zoom buttons of the device manager is this part of the range of the axis. */
 const PTZ_STEPS = 20;
 
-/** The pictures of the device manager are at most this wide: its card and big view show no more. */
-const PICTURE_WIDTH = 1280;
-
-/** All views of the device manager share a picture younger than this, so their polls do not each ask the camera. */
-const PICTURE_REUSE_MS = 2_000;
-
 /** The field of `MptzRelativeMove` for each axis. */
 const PTZ_DELTA_FIELDS = { pan: 'panDelta', tilt: 'tiltDelta', zoom: 'zoomDelta' } as const satisfies Record<
     PtzField,
@@ -233,7 +227,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     #motionFromOccupancy = false;
     #presetIds = new Array<number>();
     #destroyed = false;
-    #picture?: { data: Promise<string>; takenAt?: number };
+    #pendingPicture?: Promise<string>;
     #ptzStepRunning = false;
     #snapshotQueue = Promise.resolve();
     #pendingPtz: CameraAvSettingsUserLevelManagement.Mptz = {};
@@ -678,29 +672,20 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     }
 
     /**
-     * A JPEG snapshot for the views of the device manager as a `data:` URL, at most {@link PICTURE_WIDTH} wide. Unlike
-     * {@link takeSnapshot} it stores no file. Calls while one is taken, or within {@link PICTURE_REUSE_MS} after it,
-     * get that picture. Rejects when the camera cannot take it.
+     * A JPEG snapshot for the views of the device manager as a `data:` URL. Unlike {@link takeSnapshot} it stores no
+     * file. Calls while one is taken get that one, so the views of several pages ask the camera once. Rejects when the
+     * camera cannot take it.
      */
     takePicture(): Promise<string> {
-        const shared = this.#picture;
-        if (
-            shared !== undefined &&
-            (shared.takenAt === undefined || performance.now() - shared.takenAt < PICTURE_REUSE_MS)
-        ) {
-            return shared.data;
-        }
-        const picture: { data: Promise<string>; takenAt?: number } = { data: this.#capturePicture() };
-        this.#picture = picture;
-        picture.data.then(
-            () => (picture.takenAt = performance.now()),
-            () => {
-                if (this.#picture === picture) {
-                    this.#picture = undefined;
+        if (this.#pendingPicture === undefined) {
+            const picture = this.#capturePicture().finally(() => {
+                if (this.#pendingPicture === picture) {
+                    this.#pendingPicture = undefined;
                 }
-            },
-        );
-        return picture.data;
+            });
+            this.#pendingPicture = picture;
+        }
+        return this.#pendingPicture;
     }
 
     async #capturePicture(): Promise<string> {
@@ -711,7 +696,6 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         }
         const snapshot = await controller.captureCameraSnapshot(nodeId, this.appEndpoint.number, {
             codec: CameraAvStreamManagement.ImageCodec.Jpeg,
-            resolution: { width: PICTURE_WIDTH },
         });
         return `data:image/jpeg;base64,${Buffer.from(snapshot.data).toString('base64')}`;
     }
@@ -727,9 +711,9 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
 
     /**
      * Moves the camera one step on an axis: a {@link PTZ_STEPS}th of its range, at least 1. The device manager sends a
-     * step every 400 ms while its button is held without waiting for the previous one. A step is dropped while the
-     * previous one still runs, and when the camera answers Busy, so the camera does not move on after the button is
-     * let go. Never rejects: false if the camera cannot move on that axis or refused the step, which is logged.
+     * step every 400 ms while its button is held without waiting for the previous one. A step on any axis is dropped
+     * while another one still runs, and when the camera answers Busy, so the camera does not move on after the button
+     * is let go. Never rejects: false if the camera cannot move on that axis or refused the step, which is logged.
      */
     async movePtzStep(field: PtzField, direction: 1 | -1): Promise<boolean> {
         const axis = PTZ_AXES.find(axis => axis.field === field);

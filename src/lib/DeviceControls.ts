@@ -112,18 +112,16 @@ export class DeviceControls {
         this.#host = host;
     }
 
-    /**
-     * The controls of a camera. A sleeping (ICD) camera gets no picture, because the big view of the GUI asks for one
-     * picture after the other; it keeps the camera action.
-     */
+    /** The controls of a camera. The card of a sleeping (ICD) camera asks for a picture only on a click. */
     camera(camera: CameraControlSource, sleepy: boolean): MatterDeviceControl[] {
         const controls = new Array<MatterDeviceControl>();
-        if (camera.hasJpegSnapshots && !sleepy) {
+        if (camera.hasJpegSnapshots) {
             controls.push({
                 id: 'picture',
                 type: 'info',
                 role: 'link.camera',
                 needsConnection: true,
+                refreshInterval: sleepy ? 0 : undefined,
                 getStateHandler: () => this.#picture(camera),
             });
         }

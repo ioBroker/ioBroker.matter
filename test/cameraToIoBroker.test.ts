@@ -304,7 +304,6 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
 
 interface SnapshotOptions {
     codec?: number;
-    resolution?: { width?: number; height?: number };
 }
 
 interface SnapshotCall extends SnapshotOptions {
@@ -1057,30 +1056,18 @@ describe('CameraToIoBroker for the device manager card', () => {
             expect(camera.hasJpegSnapshots).to.equal(true);
 
             expect(await camera.takePicture()).to.equal('data:image/jpeg;base64,/9j/2Q==');
-            expect(adapter.snapshotCalls).to.deep.equal([
-                { nodeId: NODE_ID, endpointId: 1, codec: JPEG, resolution: { width: 1280 } },
-            ]);
+            expect(adapter.snapshotCalls).to.deep.equal([{ nodeId: NODE_ID, endpointId: 1, codec: JPEG }]);
             expect(adapter.files.size).to.equal(0);
         });
     }).timeout(20000);
 
-    it('shares a picture between the views while it is taken and for 2 s after', async () => {
+    it('shares a picture between the views while it is taken, and takes a new one after it', async () => {
         await withCamera({ deviceType: CAMERA, snapshotCodecs: [JPEG] }, async (device, adapter) => {
             const camera = asCamera(device);
-            const now = performance.now.bind(performance);
-            let offset = 0;
-            performance.now = () => now() + offset;
-            try {
-                await Promise.all([camera.takePicture(), camera.takePicture()]);
-                await camera.takePicture();
-                expect(adapter.snapshotCalls).to.have.length(1);
-
-                offset = 2_000;
-                await camera.takePicture();
-                expect(adapter.snapshotCalls).to.have.length(2);
-            } finally {
-                performance.now = now;
-            }
+            await Promise.all([camera.takePicture(), camera.takePicture()]);
+            expect(adapter.snapshotCalls).to.have.length(1);
+            await camera.takePicture();
+            expect(adapter.snapshotCalls).to.have.length(2);
         });
     }).timeout(20000);
 

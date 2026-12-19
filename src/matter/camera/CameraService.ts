@@ -31,7 +31,7 @@ import {
 } from './cameraCommands';
 import { CameraStreamManager, type CameraDeviceIo, type SnapshotResult } from './CameraStreamManager';
 import type { CameraGuiEvent, GuiNodeId } from '../../ioBrokerTypes';
-import type { CameraSessionEnded, CameraStreamEvicted, ManagedSession, ResolutionTarget } from './cameraTypes';
+import type { CameraSessionEnded, CameraStreamEvicted, ManagedSession } from './cameraTypes';
 import { MatterCameraDeviceIo, type CameraNodeAccess } from './MatterCameraDeviceIo';
 import { ServerError, ServerErrorCode } from './ServerError';
 import { StartingSessionSignalling, unknownClientSessionKey } from './startingSessionSignalling';
@@ -80,7 +80,6 @@ export type CameraMessageResponse = { result: unknown } | { error: string; error
 /** What {@link CameraService.snapshot} asks of the camera. */
 export interface SnapshotOptions {
     codec?: number;
-    resolution?: ResolutionTarget;
 }
 
 export interface CameraServiceOptions {
@@ -287,13 +286,13 @@ export class CameraService implements CameraNodeAccess {
     /**
      * Takes a snapshot in the best resolution the camera offers, for the snapshot state and the views of the device
      * manager of a camera. It shares the camera's snapshot streams with the admin pages. `codec` limits it to one image
-     * codec; `resolution` asks the camera for a smaller picture from the same stream.
+     * codec.
      */
     async snapshot(nodeId: NodeId, endpointId: EndpointNumber, options: SnapshotOptions = {}): Promise<SnapshotResult> {
         if (this.#state !== 'open') {
             throw new Error('Camera support is stopped');
         }
-        return this.#manager.snapshot({ nodeId, endpointId, codec: options.codec, resolution: options.resolution });
+        return this.#manager.snapshot({ nodeId, endpointId, codec: options.codec });
     }
 
     /** Ends the sessions of one admin page (`owner`). */

@@ -2,7 +2,6 @@ import {
     ChangeNotificationService,
     ClusterBehavior,
     CommissioningClient,
-    ControllerBehavior,
     ClientNodePhysicalProperties,
     Diagnostic,
     Endpoint,
@@ -15,11 +14,11 @@ import {
     Semaphore,
     SoftwareUpdateManager,
     RemoteDescriptor,
-    ServerNode,
     Time,
     VendorId,
     type Behavior,
     type ClientNode,
+    type ServerNode,
     type ContinuousDiscovery,
     type EndpointNumber,
     type ServerAddressUdp,
@@ -86,6 +85,7 @@ import {
     isUnreachedAddress,
 } from './commissioningErrors';
 import { enableAutoSubscribe } from './autoSubscribeRepair';
+import { controllerBleAvailable, createControllerServerNode } from './controllerServerNode';
 import { formatNodeLogLabel, formatPeerLogLabel } from './nodeLogLabel';
 import { contained, runShutdownSteps, type ShutdownStep } from './containment';
 import { GeneralMatterNode, operationalAddressOf, type PairedNodeConfig } from './GeneralMatterNode';
@@ -841,14 +841,9 @@ class Controller implements GeneralNode {
      * failure is discarded again; a failing camera controller endpoint only leaves the controller without cameras.
      */
     async #createServerNode(): Promise<{ serverNode: ServerNode; otaProvider: Endpoint<OtaProviderEndpoint> }> {
-        const serverNode = await ServerNode.create(ServerNode.RootEndpoint.with(ControllerBehavior), {
-            environment: this.#adapter.matterEnvironment,
-            id: 'controller',
-            // A controller is never commissionable itself, and subscription persistence is a device feature.
-            commissioning: { enabled: false },
-            subscriptions: { persistenceEnabled: false },
-            network: { tcp: true, transportPreference: 'tcp' },
-            controller: { adminFabricLabel: this.#fabricLabel, ble: this.#useBle },
+        const serverNode = await createControllerServerNode(this.#adapter.matterEnvironment, {
+            fabricLabel: this.#fabricLabel,
+            ble: this.#useBle,
         });
         this.#serverNode = serverNode;
         try {
@@ -947,6 +942,13 @@ class Controller implements GeneralNode {
         this.#fabricIndex = fabricIndex;
         if (this.#closing) {
             return;
+        }
+
+        if (this.#useBle && !(await controllerBleAvailable(serverNode))) {
+            this.#useBle = false;
+            this.#adapter.log.warn(
+                'BLE commissioning is not available because the Bluetooth adapter could not be initialized (see the error before). Commissioning over IP still works.',
+            );
         }
 
         this.#startTimeSync();

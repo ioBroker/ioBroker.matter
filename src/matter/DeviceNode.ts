@@ -120,8 +120,10 @@ class Device extends BaseServerNode {
                 {
                     environment: this.adapter.matterEnvironment,
                     id: this.#parameters.uuid,
+                    // BLE in the shared environment is for the controller; this node is commissioned over IP
                     network: {
                         port: this.#parameters.port,
+                        ble: false,
                     },
                     productDescription: {
                         name: matterName(deviceName),

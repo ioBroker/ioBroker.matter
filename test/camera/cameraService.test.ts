@@ -22,9 +22,14 @@ import {
     isCameraMessageCommand,
     toGuiValue,
     type CameraMessageResponse,
+    type CameraServiceOptions,
 } from '../../src/matter/camera/CameraService';
 import type { CameraDeviceIo, CameraState } from '../../src/matter/camera/CameraStreamManager';
 import { ServerError, ServerErrorCode } from '../../src/matter/camera/ServerError';
+import {
+    ICE_CANDIDATE_FRAMING_BYTES,
+    ICE_CANDIDATES_BYTE_BUDGET,
+} from '../../src/matter/camera/startingSessionSignalling';
 import { ENDPOINT, NODE, STATE, VIDEO_OFFER } from './cameraStreamManager.test';
 import { MockTime } from './mockTime';
 
@@ -85,6 +90,29 @@ async function requestorNode(): Promise<{ node: ServerNode; requestor: Endpoint<
 }
 
 const LOCAL_NODE = NodeId(100);
+
+/** Records the candidates of every `ProvideIceCandidates` invoke instead of sending it to a node. */
+class SignallingRecorder extends CameraService {
+    readonly sends = new Array<unknown[]>();
+    onInvoke: (index: number) => void | Promise<void> = () => {};
+
+    override async invokeWebRtcSignallingCommand(
+        args: Parameters<CameraService['invokeWebRtcSignallingCommand']>[0],
+    ): Promise<void> {
+        const carried = args.fields.iceCandidates;
+        this.sends.push(Array.isArray(carried) ? carried : []);
+        await this.onInvoke(this.sends.length - 1);
+    }
+
+    /** The `candidate` string of every candidate sent, in send order. */
+    get order(): string[] {
+        return this.sends
+            .flat()
+            .map(entry =>
+                typeof entry === 'object' && entry !== null && 'candidate' in entry ? String(entry.candidate) : '',
+            );
+    }
+}
 const FABRIC = FabricIndex(1);
 
 describe('CameraService', () => {
@@ -105,8 +133,8 @@ describe('CameraService', () => {
         }
     });
 
-    function serviceWith(io?: CameraDeviceIo): CameraService {
-        return new CameraService({
+    function serviceOptions(io?: CameraDeviceIo): CameraServiceOptions {
+        return {
             requestor,
             fabricIndex: FABRIC,
             localNodeId: () => LOCAL_NODE,
@@ -117,7 +145,11 @@ describe('CameraService', () => {
                 events.push(event);
             },
             ...(io === undefined ? {} : { deviceIo: io }),
-        });
+        };
+    }
+
+    function serviceWith(io?: CameraDeviceIo): CameraService {
+        return new CameraService(serviceOptions(io));
     }
 
     function startStream(service: CameraService, owner: string, key: string): Promise<CameraMessageResponse> {
@@ -246,6 +278,114 @@ describe('CameraService', () => {
             const response = await startStream(service, 'gui-a', 'gui-a-1');
             expect(response).to.include({ errorCode: ServerErrorCode.SDKStackError });
             expect(invoked).to.deep.equal([]);
+        });
+    });
+
+    describe('candidates for an open session', () => {
+        const OWNER = 'gui-a';
+        const KEY = 'gui-a-1';
+        const iceCandidates = Array.from({ length: 12 }, (_, index) => ({
+            candidate: `candidate:${index}`.padEnd(150, 'x'),
+            sdpMid: '0',
+            sdpMLineIndex: 0,
+        }));
+
+        async function openSession(): Promise<{ service: SignallingRecorder; webRtcSessionId: unknown }> {
+            const { io } = fakeCamera(STATE);
+            const service = new SignallingRecorder(serviceOptions(io));
+            const started = await startStream(service, OWNER, KEY);
+            await heldEventsSent();
+            return { service, webRtcSessionId: sessionIdOf(started) };
+        }
+
+        function provide(
+            service: CameraService,
+            session: { client_session_key: string } | { webrtc_session_id: unknown },
+            list: ReadonlyArray<unknown> = iceCandidates,
+        ): Promise<CameraMessageResponse> {
+            return service.handleMessage('controllerCameraProvideIceCandidates', {
+                owner: OWNER,
+                args: { node_id: String(NODE), endpoint_id: ENDPOINT, ...session, ice_candidates: list },
+            });
+        }
+
+        it('splits candidates named by id into invokes that each fit the byte budget, in order', async () => {
+            const { service, webRtcSessionId } = await openSession();
+            const response = await provide(service, { webrtc_session_id: webRtcSessionId });
+            expect(response).to.deep.equal({ result: null });
+            expect(service.sends.length).to.be.greaterThan(1);
+            for (const send of service.sends) {
+                // Each entry costs its framing plus its candidate and sdpMid bytes.
+                expect(send.length * (ICE_CANDIDATE_FRAMING_BYTES + 151)).to.be.at.most(ICE_CANDIDATES_BYTE_BUDGET);
+            }
+            expect(service.sends.flat()).to.deep.equal(
+                iceCandidates.map(({ candidate, sdpMid, sdpMLineIndex }) => ({
+                    candidate,
+                    sdpMid,
+                    sdpmLineIndex: sdpMLineIndex,
+                })),
+            );
+        });
+
+        it("sends a later command's candidates after every invoke of an earlier one", async () => {
+            const { service } = await openSession();
+            let openGate = (): void => {};
+            const gate = new Promise<void>(resolve => {
+                openGate = resolve;
+            });
+            service.onInvoke = async index => {
+                if (index === 0) {
+                    await gate;
+                }
+            };
+            const first = provide(service, { client_session_key: KEY });
+            const later = provide(service, { client_session_key: KEY }, [
+                { candidate: 'late', sdpMid: '0', sdpMLineIndex: 0 },
+            ]);
+            await new Promise(resolve => setTimeout(resolve, 10));
+            openGate();
+            await Promise.all([first, later]);
+            expect(service.order.at(-1)).to.equal('late');
+            expect(service.order).to.have.length(iceCandidates.length + 1);
+        });
+
+        it('splits candidates named by key into several invokes, every candidate once', async () => {
+            const { service } = await openSession();
+            const response = await provide(service, { client_session_key: KEY });
+            expect(response).to.deep.equal({ result: null });
+            expect(service.sends.length).to.be.greaterThan(1);
+            expect(service.sends.flat()).to.have.length(iceCandidates.length);
+        });
+
+        it('tries every invoke after a refused one and answers the first refusal', async () => {
+            const { service } = await openSession();
+            service.onInvoke = index => {
+                if (index === 0) {
+                    throw new Error('first refused');
+                }
+            };
+            const response = await provide(service, { client_session_key: KEY });
+            expect(response).to.include({ error: 'first refused' });
+            expect(service.sends.flat()).to.have.length(iceCandidates.length);
+        });
+
+        it('sends no further invoke once the key no longer names the session', async () => {
+            const { service } = await openSession();
+            service.onInvoke = async index => {
+                if (index === 0) {
+                    await service.handleMessage('controllerCameraStopStream', {
+                        owner: OWNER,
+                        args: { node_id: String(NODE), endpoint_id: ENDPOINT, client_session_key: KEY },
+                    });
+                }
+            };
+            const response = await provide(service, { client_session_key: KEY });
+            expect(service.sends).to.have.length(1);
+            expect(response).to.include({ errorCode: ServerErrorCode.InvalidArguments });
+            if (!('error' in response)) {
+                throw new Error('expected an error');
+            }
+            expect(response.error).to.contain(`client_session_key "${KEY}" names no session`);
         });
     });
 

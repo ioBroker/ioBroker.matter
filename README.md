@@ -192,7 +192,6 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) The selected tab in the instance settings is visible again with the modern light theme of admin (#992)
 * (@GermanBluefox) Device manager: a camera shows its picture on its card (JPEG snapshots), with buttons to pan, tilt and zoom, its presets and its motion. A speaker shows its volume and mute as a player. This needs a GUI with `@iobroker/dm-gui-components` 10.2 or newer; older ones show these as ordinary controls
-* (@GermanBluefox) Updated `@iobroker/dm-utils` to 3.3.0 and `@iobroker/dm-gui-components` to 10.2.0
 * (@Apollon77) Controller: setting the level of a light to 0 turns it off and the level stays 0. Switching it on then sets the maximum level; switching off with the power state keeps the level
 * (@Apollon77) Controller: a level above 0 written right after switching a device off turns it on again, also for pumps and speakers
 * (@Apollon77) Controller: an HCI id outside 0 to 255 is no longer passed to BLE; a warning names it and the default Bluetooth adapter is used
@@ -200,6 +199,12 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Added custom cluster definitions for the Zimi (0x1522fc00, 0x1522fc01) and Heiman clusters, and updated the Aqara Lighting, Yeelight and Apple thermostat definitions
 * (@Apollon77) Controller: Fixed writing raw cluster attribute states and invoking raw command states with structs, lists and octet strings (as hex text). The value a raw state shows for these can be written back unchanged; invalid input is logged and not sent
 * (@Apollon77) Controller: Fixed raw 64-bit attribute values from 2^32 on that showed NaN. A value beyond ±(2^53 - 1) switches the state to type mixed and shows the exact value as text
+* (@Apollon77) Controller: a camera live view can be larger than 1280x720 when a resolution is picked instead of "Auto". The resolution list also shows the sizes the camera states for its streams
+* (@Apollon77) Controller: when a camera refuses a video size, the sizes the camera states are tried before halving further, so a 1440p request on a camera with 1080p and 360p streams gets 1080p instead of 360p
+* (@Apollon77) Controller: a picked camera resolution no longer reuses a smaller running stream of the camera
+* (@Apollon77) Controller: when every camera encoder is in use by streams that cannot be freed, a live view start asks the camera once, then uses an existing stream or fails, instead of sending up to 32 requests that can narrow another controller's stream
+* (@Apollon77) Controller: the connection candidates of a camera live view are sent in fewer messages and in order, and large batches are split to fit one Matter message
+* (@Apollon77) Controller: the log tells when the browser's decoding limits lower the camera video size or frame rate
 
 ### 1.4.1 (2026-12-13)
 * (@Apollon77) **IMPORTANT:** Node.js 22.19.0 or newer is required

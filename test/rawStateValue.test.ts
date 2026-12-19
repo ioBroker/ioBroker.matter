@@ -1,6 +1,11 @@
 import { expect } from 'chai';
 import { asJson, Bytes, RootSupervisor } from '@matter/main';
-import { ColorControlClient, GeneralCommissioningClient, LevelControlClient } from '@matter/main/behaviors';
+import {
+    BasicInformationClient,
+    ColorControlClient,
+    GeneralCommissioningClient,
+    LevelControlClient,
+} from '@matter/main/behaviors';
 import { Matter, type Schema } from '@matter/main/model';
 import '../src/matter/custom-clusters/register';
 import { rawStateToMatterValue, type RawStateConversion } from '../src/matter/rawStateValue';
@@ -25,6 +30,15 @@ function aqaraAttribute(id: number): Target {
     return { root: aqaraLighting(), schema };
 }
 
+function ambientSensingAttribute(id: number): Target {
+    const cluster = Matter.clusters(AQARA_AMBIENT_SENSING_CONFIGURATION);
+    const schema = cluster?.attributes(id);
+    if (cluster === undefined || schema === undefined) {
+        throw new Error(`no Aqara ambient sensing configuration attribute ${id}`);
+    }
+    return { root: RootSupervisor.for(cluster), schema };
+}
+
 function aqaraCommand(id: number): Target {
     const schema = Matter.clusters(AQARA_LIGHTING)?.commands(id);
     if (schema === undefined) {
@@ -34,7 +48,11 @@ function aqaraCommand(id: number): Target {
 }
 
 function clientAttribute(
-    behavior: typeof ColorControlClient | typeof GeneralCommissioningClient | typeof LevelControlClient,
+    behavior:
+        | typeof BasicInformationClient
+        | typeof ColorControlClient
+        | typeof GeneralCommissioningClient
+        | typeof LevelControlClient,
     id: number,
 ): Target {
     const schema = behavior.schema.attributes(id);
@@ -56,6 +74,8 @@ function valueOf(conversion: RawStateConversion): unknown {
 }
 
 const LED_GRID_ENABLE_MASK = 0x0011; // octstr
+const AQARA_AMBIENT_SENSING_CONFIGURATION = 0x115ffc0a;
+const ENTRY_EXIT_REGION_BITMASK = 0x0012; // nullable octstr in the ambient sensing configuration
 const MUSIC_SYNC_EFFECT = 0x0015; // enum
 const MUSIC_SYNC_COLOR_LIST = 0x0017; // list of AqaraCieXyStruct
 const INSTALLATION_CONFIGURATION = 0x0019; // struct with nullable fields
@@ -153,6 +173,26 @@ describe('rawStateToMatterValue', () => {
         for (const id of [INSTALLATION_CONFIGURATION, SHORTCUT_EFFECTS]) {
             expect(convert(aqaraAttribute(id), 'null').ok, `attribute ${id} from JSON null`).to.equal(false);
         }
+    });
+
+    it('takes JSON null for a nullable octet string and number, and keeps "null" as the text of a string', () => {
+        expect(valueOf(convert(ambientSensingAttribute(ENTRY_EXIT_REGION_BITMASK), 'null'))).to.equal(null);
+        expect(valueOf(convert(clientAttribute(LevelControlClient, 0x0011), 'null'))).to.equal(null);
+        expect(convert(aqaraAttribute(LIGHTING_CURVE_POWER), 'null').ok, 'non-nullable float').to.equal(false);
+        expect(valueOf(convert(clientAttribute(BasicInformationClient, 0x0005), 'null'))).to.equal('null');
+    });
+
+    it('refuses a struct or list given as JSON text inside JSON, as the octet strings in it would go unchecked', () => {
+        const nested = JSON.stringify({ effectName: 'w', effectData: 'zz11' });
+        const commandWithStringArgs = convert(aqaraCommand(ADD_USER_DEFINED_EFFECT), JSON.stringify(nested));
+        expect(commandWithStringArgs.ok, 'double-encoded command arguments').to.equal(false);
+
+        const listAsText = convert(aqaraAttribute(MUSIC_SYNC_COLOR_LIST), JSON.stringify('[{"x":1,"y":2}]'));
+        expect(listAsText.ok, 'list given as a JSON string').to.equal(false);
+        expect(
+            convert(aqaraAttribute(SHORTCUT_EFFECTS), JSON.stringify('[1,2]')).ok,
+            'list of numbers as text',
+        ).to.equal(false);
     });
 
     it('reports invalid input with what the model expected', () => {

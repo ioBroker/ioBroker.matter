@@ -31,9 +31,9 @@ export function rawStateToMatterValue(
         if (input === null && !nullable) {
             return { ok: false, expected, reason: 'the value is null' };
         }
-        const invalidBytes = findInvalidBytes(root, schema, input);
-        if (invalidBytes !== undefined) {
-            return { ok: false, expected, reason: `${JSON.stringify(invalidBytes)} is no hex byte string` };
+        const invalid = findInvalid(root, schema, input);
+        if (invalid !== undefined) {
+            return { ok: false, expected, reason: invalid };
         }
         return { ok: true, value: root.get(schema).cast(input) };
     } catch (error) {
@@ -63,8 +63,12 @@ export function describeRawStateInput(schema: Schema): string | undefined {
 /**
  * Turns the text of a state into the value the cast takes. The struct and list casts of matter.js parse JSON text
  * themselves, but take `null` text for an empty struct or an absent list, and the bitmap cast does not parse JSON.
+ * JSON `null` is null for every model but a character string, whose text it may be.
  */
 function preparseText(metatype: Metatype | undefined, text: string): unknown {
+    if (text === 'null' && metatype !== Metatype.string) {
+        return null;
+    }
     switch (metatype) {
         case Metatype.object:
         case Metatype.array:
@@ -80,24 +84,30 @@ function preparseText(metatype: Metatype | undefined, text: string): unknown {
 }
 
 /**
- * Returns the first octet string value in `value` that is no hex text. The matter.js cast reads a pair that is not
- * hex as a 0 byte and a number as its hex digits, so neither may reach it.
+ * Says why `value` is refused, if it is: an octet string that is no hex text, or a struct or list that is no JSON
+ * object or array. The matter.js cast reads a pair that is not hex as a 0 byte and a number as its hex digits, and
+ * parses a struct or list given as text itself, which would skip this check for the octet strings inside.
  */
-function findInvalidBytes(root: RootSupervisor, schema: Schema, value: unknown): unknown {
+function findInvalid(root: RootSupervisor, schema: Schema, value: unknown): string | undefined {
     if (value === null || value === undefined) {
         return undefined;
     }
     switch (schema.effectiveMetatype) {
         case Metatype.bytes:
-            return typeof value === 'string' && HEX_BYTES.test(value) ? undefined : value;
+            return typeof value === 'string' && HEX_BYTES.test(value)
+                ? undefined
+                : `${JSON.stringify(value)} is no hex byte string`;
 
         case Metatype.array: {
+            if (!Array.isArray(value)) {
+                return `${JSON.stringify(value)} is no JSON array`;
+            }
             const entry = schema instanceof ValueModel ? schema.listEntry : undefined;
-            if (entry === undefined || !Array.isArray(value)) {
+            if (entry === undefined) {
                 return undefined;
             }
             for (const item of value) {
-                const invalid = findInvalidBytes(root, entry, item);
+                const invalid = findInvalid(root, entry, item);
                 if (invalid !== undefined) {
                     return invalid;
                 }
@@ -107,13 +117,13 @@ function findInvalidBytes(root: RootSupervisor, schema: Schema, value: unknown):
 
         case Metatype.object: {
             if (typeof value !== 'object' || Array.isArray(value)) {
-                return undefined;
+                return `${JSON.stringify(value)} is no JSON object`;
             }
             // The struct cast also takes member names in any case
             const members = new Map(root.membersOf(schema).map(member => [member.name.toLowerCase(), member]));
             for (const [key, field] of Object.entries(value)) {
                 const member = members.get(key.toLowerCase());
-                const invalid = member && findInvalidBytes(root, member, field);
+                const invalid = member && findInvalid(root, member, field);
                 if (invalid !== undefined) {
                     return invalid;
                 }

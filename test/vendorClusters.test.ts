@@ -35,6 +35,7 @@ const FABRIC_LABEL = 'test-fabric';
 const PLUG_DEVICE_TYPE = 0x010a;
 const EVE_CLUSTER = 0x130afc01;
 const AQARA_LIGHTING_CLUSTER = 0x115ffc0f;
+const ELECTRICAL_POWER_CLUSTER = 0x0090;
 const BASE_ID = 'controller.node.plug';
 const PEER_NODE_ID = 15398113178295236884n;
 
@@ -57,7 +58,13 @@ function descriptor(
     };
 }
 
-function seedEvePlug(store: Store, fabricIndex: number): void {
+/** Optional 64-bit attributes for the peer: the root endpoint gets GeneralCommissioning and the plug ElectricalPowerMeasurement */
+interface Int64Attributes {
+    breadcrumb: number | bigint;
+    activePower: number | bigint | null;
+}
+
+function seedEvePlug(store: Store, fabricIndex: number, int64?: Int64Attributes): void {
     const root = 'nodes.peer1.endpoints.0';
     store[`${root}.commissioning`] = {
         peerAddress: { fabricIndex, nodeId: PEER_NODE_ID },
@@ -67,7 +74,7 @@ function seedEvePlug(store: Store, fabricIndex: number): void {
         discoveredAt: 1767704480040,
         ttl: 120000,
     };
-    store[`${root}.29`] = descriptor(22, [29, 40], [1]);
+    store[`${root}.29`] = descriptor(22, int64 ? [29, 40, 48] : [29, 40], [1]);
     store[`${root}.40`] = {
         '0': 17,
         '1': 'Test Vendor',
@@ -84,7 +91,9 @@ function seedEvePlug(store: Store, fabricIndex: number): void {
     };
     store['nodes.peer1.endpoints.1.29'] = descriptor(
         PLUG_DEVICE_TYPE,
-        [29, 6, EVE_CLUSTER, AQARA_LIGHTING_CLUSTER],
+        int64
+            ? [29, 6, EVE_CLUSTER, AQARA_LIGHTING_CLUSTER, ELECTRICAL_POWER_CLUSTER]
+            : [29, 6, EVE_CLUSTER, AQARA_LIGHTING_CLUSTER],
         [],
     );
     store['nodes.peer1.endpoints.1.6'] = {
@@ -108,6 +117,27 @@ function seedEvePlug(store: Store, fabricIndex: number): void {
         '65533': 1,
         __version__: 4,
     };
+    if (int64) {
+        store[`${root}.48`] = {
+            '0': int64.breadcrumb,
+            '65528': [],
+            '65529': [],
+            '65531': [0, 65528, 65529, 65531, 65532, 65533],
+            '65532': {},
+            '65533': 2,
+            __version__: 6,
+        };
+        store[`nodes.peer1.endpoints.1.${ELECTRICAL_POWER_CLUSTER}`] = {
+            '0': 2, // PowerMode: Ac
+            '8': int64.activePower,
+            '65528': [],
+            '65529': [],
+            '65531': [0, 8, 65528, 65529, 65531, 65532, 65533],
+            '65532': { alternatingCurrent: true },
+            '65533': 1,
+            __version__: 7,
+        };
+    }
     store[`nodes.peer1.endpoints.1.${AQARA_LIGHTING_CLUSTER}`] = {
         [0x0011]: new Uint8Array([0x0f, 0x00]), // LedGridEnableMask, octstr
         [0x0019]: { eavesWhiteLightCount: 2, eavesBlueLightCount: null }, // InstallationConfiguration, struct
@@ -130,7 +160,10 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
     });
 }
 
-async function withEvePeer(action: (peer: ClientNode, adapter: MockControllerAdapter) => Promise<void>): Promise<void> {
+async function withEvePeer(
+    action: (peer: ClientNode, adapter: MockControllerAdapter) => Promise<void>,
+    int64?: Int64Attributes,
+): Promise<void> {
     const environment = await createMatterTestEnvironment('eve-plug');
     const storage = environment.get(StorageService);
     if (!(storage instanceof MockStorageService)) {
@@ -145,7 +178,7 @@ async function withEvePeer(action: (peer: ClientNode, adapter: MockControllerAda
     } finally {
         await firstBoot.close();
     }
-    seedEvePlug(storage.store(NAMESPACE).data, fabricIndex);
+    seedEvePlug(storage.store(NAMESPACE).data, fabricIndex, int64);
 
     const controller = await createControllerNode(environment);
     const adapter = new MockControllerAdapter();
@@ -343,5 +376,124 @@ describe('Custom cluster definitions (controller: vendor clusters to ioBroker st
                 await node.destroy();
             }
         });
+    }).timeout(20000);
+});
+
+describe('64-bit raw attribute states (controller)', () => {
+    const root = `controller.${PEER_NODE_ID}.RootNode-0.data.0`;
+    const plug = `controller.${PEER_NODE_ID}.OnOffPlugInUnit-1.data.1`;
+    const breadcrumbId = `${root}.0x0030.attributes.breadcrumb`;
+    const activePowerId = `${plug}.0x0090.attributes.activePower`;
+    const vendorIdId = `${root}.0x0028.attributes.vendorId`;
+
+    /** Builds the raw states of the peer and records the attribute writes, which a stand-in for setStateOf takes */
+    async function withRawStates(
+        int64: Int64Attributes,
+        action: (
+            node: GeneralMatterNode,
+            peer: ClientNode,
+            adapter: MockControllerAdapter,
+            writes: Array<Record<string, unknown>>,
+        ) => Promise<void>,
+        before?: (adapter: MockControllerAdapter) => Promise<void>,
+    ): Promise<void> {
+        await withEvePeer(async (peer, adapter) => {
+            const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+            const writes = new Array<Record<string, unknown>>();
+            Object.defineProperty(peer.endpoints.for(0), 'setStateOf', {
+                value: async (_behavior: string, values: Record<string, unknown>): Promise<void> => {
+                    writes.push(values);
+                },
+            });
+            await before?.(adapter);
+            try {
+                await node.applyConfiguration(
+                    {
+                        nodeId: NodeId(PEER_NODE_ID),
+                        exposeMatterApplicationClusterData: true,
+                        exposeMatterSystemClusterData: true,
+                    },
+                    true,
+                );
+                await action(node, peer, adapter, writes);
+            } finally {
+                await node.destroy();
+            }
+        }, int64);
+    }
+
+    function send(adapter: MockControllerAdapter, id: string, val: ioBroker.StateValue): Promise<void> {
+        return SubscribeManager.observer(`${adapter.namespace}.${id}`, { val, ack: false, ts: 0, lc: 0, from: 'test' });
+    }
+
+    it('shows a value above 2^53 as exact decimal text that writes back unchanged', async () => {
+        await withRawStates(
+            { breadcrumb: 18446744073709551615n, activePower: -1500 },
+            async (_node, _peer, adapter, writes) => {
+                expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('string');
+                expect(adapter.objects.get(breadcrumbId)?.common.desc).to.contain('decimal text');
+                expect(adapter.states.get(breadcrumbId)?.val).to.equal('18446744073709551615');
+                expect(adapter.objects.get(activePowerId)?.common.type).to.equal('string');
+                expect(adapter.states.get(activePowerId)?.val, 'negative int64').to.equal('-1500');
+
+                const shown = adapter.states.get(breadcrumbId)?.val;
+                if (shown === undefined) {
+                    throw new Error('the breadcrumb state was not written');
+                }
+                await send(adapter, breadcrumbId, shown);
+                expect(adapter.warns).to.deep.equal([]);
+                expect(writes).to.deep.equal([{ breadcrumb: 18446744073709551615n }]);
+            },
+        );
+    }).timeout(20000);
+
+    it('shows a small and a null 64-bit value in the same string state', async () => {
+        await withRawStates({ breadcrumb: 5, activePower: null }, async (node, peer, adapter, writes) => {
+            expect(adapter.states.get(breadcrumbId)?.val).to.equal('5');
+            expect(adapter.objects.get(activePowerId)?.common.type).to.equal('string');
+            expect(adapter.states.get(activePowerId)?.val).to.equal(null);
+
+            adapter.states.delete(breadcrumbId);
+            const endpoint = peer.endpoints.for(0);
+            const commissioning = Object.values(endpoint.behaviors.supported).find(
+                Type => ClusterBehavior.is(Type) && Type.cluster.id === 0x0030,
+            );
+            if (commissioning === undefined || !ClusterBehavior.is(commissioning)) {
+                throw new Error('the root endpoint has no GeneralCommissioning cluster');
+            }
+            await node.handleChangedAttributes(endpoint, commissioning, ['breadcrumb']);
+            expect(adapter.states.get(breadcrumbId)?.val, 'a reported change').to.equal('5');
+
+            await send(adapter, breadcrumbId, '5');
+            await send(adapter, breadcrumbId, 7);
+            expect(adapter.warns).to.deep.equal([]);
+            expect(writes).to.deep.equal([{ breadcrumb: 5 }, { breadcrumb: 7 }]);
+        });
+    }).timeout(20000);
+
+    it('keeps other integers as numbers', async () => {
+        await withRawStates({ breadcrumb: 5, activePower: 0 }, async (_node, _peer, adapter) => {
+            expect(adapter.objects.get(vendorIdId)?.common.type).to.equal('number');
+            expect(adapter.states.get(vendorIdId)?.val).to.equal(4442);
+            expect(adapter.objects.get(`${plug}.0x0090.attributes.powerMode`)?.common.type).to.equal('number');
+        });
+    }).timeout(20000);
+
+    it('changes a state object an older version created as number to string', async () => {
+        await withRawStates(
+            { breadcrumb: 9007199254740993n, activePower: 0 },
+            async (_node, _peer, adapter) => {
+                expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('string');
+                expect(adapter.states.get(breadcrumbId)?.val).to.equal('9007199254740993');
+            },
+            async adapter => {
+                await adapter.extendObjectAsync(breadcrumbId, {
+                    type: 'state',
+                    common: { name: 'breadcrumb', role: 'state', type: 'number', read: true, write: true },
+                    native: {},
+                });
+                await adapter.setState(breadcrumbId, { val: 'NaN', ack: true });
+            },
+        );
     }).timeout(20000);
 });

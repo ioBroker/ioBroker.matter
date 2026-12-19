@@ -40,7 +40,7 @@ import {
 } from '@matter/main/behaviors';
 import { PeerAddress, type DecodedEventData } from '@matter/main/protocol';
 import { ClusterLookup, SpecificationVersion } from '@matter/main/types';
-import { AttributeModel, Matter } from '@matter/main/model';
+import { AttributeModel, Matter, Metatype } from '@matter/main/model';
 import { keepsHexAttributeStateId } from './customClusterIds';
 import {
     AggregatorEndpointDefinition,
@@ -69,7 +69,7 @@ import { VendorIds } from '../lib/vendorIDs';
 import { NodeIcdManager } from './NodeIcdManager';
 import { isConnectedForIoBroker } from './nodeConnection';
 import { formatPeerLogLabel } from './nodeLogLabel';
-import { describeRawStateInput, rawStateToMatterValue } from './rawStateValue';
+import { describeRawStateInput, is64BitInteger, rawStateToMatterValue } from './rawStateValue';
 
 export type PairedNodeConfig = {
     nodeId: NodeId;
@@ -1395,14 +1395,10 @@ export class GeneralMatterNode {
             const attributeModel = attrModel ?? Matter.clusters(clusterId)?.attributes(attributeId);
             const effectiveType = attributeModel?.effectiveType;
             const metatype = attributeModel?.effectiveMetatype;
-            if (metatype === undefined) {
+            if (attributeModel === undefined || metatype === undefined) {
                 type = 'mixed';
-            } else if (metatype.startsWith('int') || metatype.startsWith('uint')) {
-                if (metatype.endsWith('64')) {
-                    type = 'string';
-                } else {
-                    type = 'number';
-                }
+            } else if (metatype === Metatype.integer) {
+                type = is64BitInteger(attributeModel) ? 'string' : 'number';
             } else if (metatype === 'float') {
                 type = 'number';
             } else if (metatype.startsWith('enum')) {

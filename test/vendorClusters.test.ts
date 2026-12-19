@@ -385,115 +385,142 @@ describe('64-bit raw attribute states (controller)', () => {
     const breadcrumbId = `${root}.0x0030.attributes.breadcrumb`;
     const activePowerId = `${plug}.0x0090.attributes.activePower`;
     const vendorIdId = `${root}.0x0028.attributes.vendorId`;
+    const UINT64_MAX = 18446744073709551615n;
+    const INT64_MIN = -9223372036854775808n;
 
-    /** Builds the raw states of the peer and records the attribute writes, which a stand-in for setStateOf takes */
-    async function withRawStates(
-        int64: Int64Attributes,
-        action: (
-            node: GeneralMatterNode,
-            peer: ClientNode,
-            adapter: MockControllerAdapter,
-            writes: Array<Record<string, unknown>>,
-        ) => Promise<void>,
-        before?: (adapter: MockControllerAdapter) => Promise<void>,
+    const configuration = {
+        nodeId: NodeId(PEER_NODE_ID),
+        exposeMatterApplicationClusterData: true,
+        exposeMatterSystemClusterData: true,
+    };
+
+    /** Records the attribute writes of the root endpoint, which a stand-in for setStateOf takes */
+    function recordWrites(peer: ClientNode): Array<Record<string, unknown>> {
+        const writes = new Array<Record<string, unknown>>();
+        Object.defineProperty(peer.endpoints.for(0), 'setStateOf', {
+            value: async (_behavior: string, values: Record<string, unknown>): Promise<void> => {
+                writes.push(values);
+            },
+        });
+        return writes;
+    }
+
+    /** Reports a Breadcrumb change with `breadcrumb` as the value the peer now has */
+    async function reportBreadcrumb(
+        node: GeneralMatterNode,
+        peer: ClientNode,
+        breadcrumb: number | bigint,
     ): Promise<void> {
-        await withEvePeer(async (peer, adapter) => {
-            const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
-            const writes = new Array<Record<string, unknown>>();
-            Object.defineProperty(peer.endpoints.for(0), 'setStateOf', {
-                value: async (_behavior: string, values: Record<string, unknown>): Promise<void> => {
-                    writes.push(values);
-                },
-            });
-            await before?.(adapter);
-            try {
-                await node.applyConfiguration(
-                    {
-                        nodeId: NodeId(PEER_NODE_ID),
-                        exposeMatterApplicationClusterData: true,
-                        exposeMatterSystemClusterData: true,
-                    },
-                    true,
-                );
-                await action(node, peer, adapter, writes);
-            } finally {
-                await node.destroy();
-            }
-        }, int64);
+        const endpoint = peer.endpoints.for(0);
+        const commissioning = Object.values(endpoint.behaviors.supported).find(
+            Type => ClusterBehavior.is(Type) && Type.cluster.id === 0x0030,
+        );
+        if (commissioning === undefined || !ClusterBehavior.is(commissioning)) {
+            throw new Error('the root endpoint has no GeneralCommissioning cluster');
+        }
+        Object.defineProperty(endpoint, 'stateOf', { value: () => ({ breadcrumb }), configurable: true });
+        await node.handleChangedAttributes(endpoint, commissioning, ['breadcrumb']);
     }
 
     function send(adapter: MockControllerAdapter, id: string, val: ioBroker.StateValue): Promise<void> {
         return SubscribeManager.observer(`${adapter.namespace}.${id}`, { val, ack: false, ts: 0, lc: 0, from: 'test' });
     }
 
-    it('shows a value above 2^53 as exact decimal text that writes back unchanged', async () => {
-        await withRawStates(
-            { breadcrumb: 18446744073709551615n, activePower: -1500 },
-            async (_node, _peer, adapter, writes) => {
-                expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('string');
-                expect(adapter.objects.get(breadcrumbId)?.common.desc).to.contain('decimal text');
-                expect(adapter.states.get(breadcrumbId)?.val).to.equal('18446744073709551615');
-                expect(adapter.objects.get(activePowerId)?.common.type).to.equal('string');
-                expect(adapter.states.get(activePowerId)?.val, 'negative int64').to.equal('-1500');
+    it('keeps a 64-bit state a number while its values fit in a safe integer', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                try {
+                    await node.applyConfiguration(configuration, true);
+                    expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('number');
+                    expect(adapter.objects.get(breadcrumbId)?.common.desc).to.contain('beyond ±2^53');
+                    expect(adapter.states.get(breadcrumbId)?.val).to.equal(5);
+                    expect(adapter.objects.get(activePowerId)?.common.type).to.equal('number');
+                    expect(adapter.states.get(activePowerId)?.val).to.equal(null);
 
-                const shown = adapter.states.get(breadcrumbId)?.val;
-                if (shown === undefined) {
-                    throw new Error('the breadcrumb state was not written');
+                    await reportBreadcrumb(node, peer, BigInt(Number.MAX_SAFE_INTEGER));
+                    expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('number');
+                    expect(adapter.states.get(breadcrumbId)?.val).to.equal(Number.MAX_SAFE_INTEGER);
+
+                    expect(adapter.objects.get(vendorIdId)?.common.type, 'a 16-bit integer').to.equal('number');
+                    expect(adapter.states.get(vendorIdId)?.val).to.equal(4442);
+                } finally {
+                    await node.destroy();
                 }
-                await send(adapter, breadcrumbId, shown);
-                expect(adapter.warns).to.deep.equal([]);
-                expect(writes).to.deep.equal([{ breadcrumb: 18446744073709551615n }]);
             },
+            { breadcrumb: 5, activePower: null },
         );
     }).timeout(20000);
 
-    it('shows a small and a null 64-bit value in the same string state', async () => {
-        await withRawStates({ breadcrumb: 5, activePower: null }, async (node, peer, adapter, writes) => {
-            expect(adapter.states.get(breadcrumbId)?.val).to.equal('5');
-            expect(adapter.objects.get(activePowerId)?.common.type).to.equal('string');
-            expect(adapter.states.get(activePowerId)?.val).to.equal(null);
+    it('turns the state mixed for a value beyond the safe integer range and shows it as exact text', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                try {
+                    await node.applyConfiguration(configuration, true);
+                    expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('mixed');
+                    expect(adapter.states.get(breadcrumbId)?.val).to.equal('18446744073709551615');
+                    expect(adapter.objects.get(activePowerId)?.common.type, 'negative').to.equal('mixed');
+                    expect(adapter.states.get(activePowerId)?.val).to.equal('-9223372036854775808');
 
-            adapter.states.delete(breadcrumbId);
-            const endpoint = peer.endpoints.for(0);
-            const commissioning = Object.values(endpoint.behaviors.supported).find(
-                Type => ClusterBehavior.is(Type) && Type.cluster.id === 0x0030,
-            );
-            if (commissioning === undefined || !ClusterBehavior.is(commissioning)) {
-                throw new Error('the root endpoint has no GeneralCommissioning cluster');
-            }
-            await node.handleChangedAttributes(endpoint, commissioning, ['breadcrumb']);
-            expect(adapter.states.get(breadcrumbId)?.val, 'a reported change').to.equal('5');
-
-            await send(adapter, breadcrumbId, '5');
-            await send(adapter, breadcrumbId, 7);
-            expect(adapter.warns).to.deep.equal([]);
-            expect(writes).to.deep.equal([{ breadcrumb: 5 }, { breadcrumb: 7 }]);
-        });
+                    await reportBreadcrumb(node, peer, 7);
+                    expect(adapter.objects.get(breadcrumbId)?.common.type, 'after a small value').to.equal('mixed');
+                    expect(adapter.states.get(breadcrumbId)?.val).to.equal(7);
+                } finally {
+                    await node.destroy();
+                }
+            },
+            { breadcrumb: UINT64_MAX, activePower: INT64_MIN },
+        );
     }).timeout(20000);
 
-    it('keeps other integers as numbers', async () => {
-        await withRawStates({ breadcrumb: 5, activePower: 0 }, async (_node, _peer, adapter) => {
-            expect(adapter.objects.get(vendorIdId)?.common.type).to.equal('number');
-            expect(adapter.states.get(vendorIdId)?.val).to.equal(4442);
-            expect(adapter.objects.get(`${plug}.0x0090.attributes.powerMode`)?.common.type).to.equal('number');
-        });
+    it('keeps a mixed 64-bit state mixed when the node is set up again', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const first = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                try {
+                    await first.applyConfiguration(configuration, true);
+                    await reportBreadcrumb(first, peer, UINT64_MAX);
+                    expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('mixed');
+                } finally {
+                    await first.destroy();
+                }
+                Object.defineProperty(peer.endpoints.for(0), 'stateOf', { value: undefined, configurable: true });
+                // A new instance has no memory of the change; only the object says the state is mixed
+                const second = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                try {
+                    await second.applyConfiguration(configuration, true);
+                    expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('mixed');
+                    expect(adapter.states.get(breadcrumbId)?.val).to.equal(5);
+                } finally {
+                    await second.destroy();
+                }
+            },
+            { breadcrumb: 5, activePower: 0 },
+        );
     }).timeout(20000);
 
-    it('changes a state object an older version created as number to string', async () => {
-        await withRawStates(
-            { breadcrumb: 9007199254740993n, activePower: 0 },
-            async (_node, _peer, adapter) => {
-                expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('string');
-                expect(adapter.states.get(breadcrumbId)?.val).to.equal('9007199254740993');
+    it('writes the text and a number of a mixed 64-bit state back', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                const writes = recordWrites(peer);
+                try {
+                    await node.applyConfiguration(configuration, true);
+                    const shown = adapter.states.get(breadcrumbId)?.val;
+                    if (shown === undefined) {
+                        throw new Error('the breadcrumb state was not written');
+                    }
+                    await send(adapter, breadcrumbId, shown);
+                    await send(adapter, breadcrumbId, 7);
+                    await send(adapter, breadcrumbId, '42');
+                    expect(adapter.warns).to.deep.equal([]);
+                    expect(writes).to.deep.equal([{ breadcrumb: UINT64_MAX }, { breadcrumb: 7 }, { breadcrumb: 42 }]);
+                } finally {
+                    await node.destroy();
+                }
             },
-            async adapter => {
-                await adapter.extendObjectAsync(breadcrumbId, {
-                    type: 'state',
-                    common: { name: 'breadcrumb', role: 'state', type: 'number', read: true, write: true },
-                    native: {},
-                });
-                await adapter.setState(breadcrumbId, { val: 'NaN', ack: true });
-            },
+            { breadcrumb: UINT64_MAX, activePower: 0 },
         );
     }).timeout(20000);
 });

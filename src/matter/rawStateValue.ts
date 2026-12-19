@@ -57,7 +57,7 @@ export function describeRawStateInput(schema: Schema): string | undefined {
             return `Accepts ${describeExpected(metatype, nullable)}.`;
         case Metatype.integer:
             return schema instanceof ValueModel && is64BitInteger(schema)
-                ? `Accepts an integer as decimal text or a number${nullable ? ', or null' : ''}.`
+                ? `Shows a number, or decimal text for a value beyond ±2^53. Accepts both${nullable ? ', or null' : ''}.`
                 : undefined;
         default:
             return undefined;
@@ -71,6 +71,11 @@ export function describeRawStateInput(schema: Schema): string | undefined {
  */
 export function is64BitInteger(model: ValueModel): boolean {
     return model.effectiveMetatype === Metatype.integer && model.primitiveBase?.byteSize === 8;
+}
+
+/** Whether a JavaScript number holds `value` exactly. */
+export function isSafeInteger(value: bigint): boolean {
+    return value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER);
 }
 
 /**

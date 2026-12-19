@@ -69,7 +69,7 @@ import { VendorIds } from '../lib/vendorIDs';
 import { NodeIcdManager } from './NodeIcdManager';
 import { isConnectedForIoBroker } from './nodeConnection';
 import { formatPeerLogLabel } from './nodeLogLabel';
-import { describeRawStateInput, is64BitInteger, rawStateToMatterValue } from './rawStateValue';
+import { describeRawStateInput, is64BitInteger, isSafeInteger, rawStateToMatterValue } from './rawStateValue';
 
 export type PairedNodeConfig = {
     nodeId: NodeId;
@@ -1397,9 +1397,7 @@ export class GeneralMatterNode {
             const metatype = attributeModel?.effectiveMetatype;
             if (attributeModel === undefined || metatype === undefined) {
                 type = 'mixed';
-            } else if (metatype === Metatype.integer) {
-                type = is64BitInteger(attributeModel) ? 'string' : 'number';
-            } else if (metatype === 'float') {
+            } else if (metatype === Metatype.integer || metatype === Metatype.float) {
                 type = 'number';
             } else if (metatype.startsWith('enum')) {
                 type = 'number';
@@ -1512,13 +1510,27 @@ export class GeneralMatterNode {
                 const attrName = attrModel ? camelize(attrModel.name) : `unknownAttribute_${toHex(attributeId)}`;
                 const attributeBaseId = `${clusterBaseId}.attributes.${this.#getAttributeStateLeafId(clusterId, attributeId, attrModel)}`;
 
-                const { type: targetType, states: targetStates } = this.#determineIoBrokerDatatype(
+                const determined = this.#determineIoBrokerDatatype(
                     endpoint.number,
                     clusterId,
                     attributeId,
                     unknown,
                     attrModel,
                 );
+                const targetStates = determined.states;
+                let targetType = determined.type;
+                if (
+                    targetType === 'number' &&
+                    attrModel !== undefined &&
+                    is64BitInteger(attrModel) &&
+                    (await this.adapter.getObjectAsync(attributeBaseId))?.common.type === 'mixed'
+                ) {
+                    targetType = 'mixed';
+                    this.#attributeTypeMap.set(
+                        this.#getAttributeMapId(endpoint.number, clusterId, attributeId),
+                        targetType,
+                    );
+                }
                 const writeModel = attrModel?.effectiveAccess?.writable
                     ? BehaviorType.schema.attributes(attributeId)
                     : undefined;
@@ -1541,10 +1553,12 @@ export class GeneralMatterNode {
                 // publishing whether or not the peer is reachable right now.
                 const attributeValue = clusterState[attributeId];
                 if (attributeValue !== undefined) {
-                    await this.adapter.setState(
+                    await this.#setAttributeState(
                         attributeBaseId,
-                        this.#formatAttributeServerValue(endpoint.number, attributeValue, targetType),
-                        true,
+                        endpoint.number,
+                        clusterId,
+                        attributeId,
+                        attributeValue,
                     );
                 }
 
@@ -1743,10 +1757,12 @@ export class GeneralMatterNode {
         if (targetType === undefined || endpointBaseId === undefined) {
             return;
         }
-        await this.adapter.setState(
+        await this.#setAttributeState(
             `${endpointBaseId}.${toHex(clusterId)}.attributes.${this.#getAttributeStateLeafId(clusterId, attributeId)}`,
-            this.#formatAttributeServerValue(endpointId, value, targetType),
-            true,
+            endpointId,
+            clusterId,
+            attributeId,
+            value,
         );
     }
 
@@ -1836,10 +1852,44 @@ export class GeneralMatterNode {
         }
     }
 
+    /**
+     * Writes the raw state of an attribute whose type {@link #determineIoBrokerDatatype} has set. A 64-bit integer
+     * beyond the safe integer range arrives as a bigint; only text holds it exactly, so its number state becomes
+     * `mixed` first and stays so, also for later small values.
+     */
+    async #setAttributeState(
+        stateId: string,
+        endpointId: number,
+        clusterId: number,
+        attributeId: number,
+        attributeValue: unknown,
+    ): Promise<void> {
+        const mapId = this.#getAttributeMapId(endpointId, clusterId, attributeId);
+        const targetType = this.#attributeTypeMap.get(mapId);
+        if (targetType === undefined) {
+            return;
+        }
+        if (targetType === 'number' && typeof attributeValue === 'bigint' && !isSafeInteger(attributeValue)) {
+            await this.adapter.extendObjectAsync(stateId, { common: { type: 'mixed' } });
+            this.#attributeTypeMap.set(mapId, 'mixed');
+        }
+        await this.adapter.setState(
+            stateId,
+            this.#formatAttributeServerValue(
+                endpointId,
+                attributeValue,
+                this.#attributeTypeMap.get(mapId) ?? targetType,
+            ),
+            true,
+        );
+    }
+
     #formatAttributeServerValue(_endpointId: number, attributeValue: any, targetType: ioBroker.CommonType): string {
         let value: any;
         if (attributeValue === null || attributeValue === undefined) {
             value = null;
+        } else if (typeof attributeValue === 'bigint' && (targetType === 'number' || targetType === 'mixed')) {
+            value = isSafeInteger(attributeValue) ? Number(attributeValue) : attributeValue.toString();
         } else if (targetType === 'object') {
             value = asJson(attributeValue);
         } else if (targetType === 'number') {

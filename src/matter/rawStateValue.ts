@@ -57,7 +57,7 @@ export function describeRawStateInput(schema: Schema): string | undefined {
             return `Accepts ${describeExpected(metatype, nullable)}.`;
         case Metatype.integer:
             return schema instanceof ValueModel && is64BitInteger(schema)
-                ? `Accepts ${describeExpected(metatype, nullable)} as decimal text or a number.`
+                ? `Accepts an integer as decimal text or a number${nullable ? ', or null' : ''}.`
                 : undefined;
         default:
             return undefined;

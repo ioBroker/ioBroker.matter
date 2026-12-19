@@ -112,9 +112,19 @@ export class DeviceControls {
         this.#host = host;
     }
 
-    /** The controls of a camera. The card of a sleeping (ICD) camera asks for a picture only on a click. */
-    camera(camera: CameraControlSource, sleepy: boolean): MatterDeviceControl[] {
+    /**
+     * The controls of a camera. The card of a sleeping (ICD) camera asks for a picture only on a click.
+     *
+     * dm-utils keeps the controls of a card until it reloads, while a new configuration of the node maps the camera
+     * again. So the picture, the steps and the preset moves go to `current()`, the camera as it is mapped at the
+     * request. Which controls the card has, the preset options and the motion state come from the camera at this call.
+     */
+    camera(current: () => CameraControlSource | undefined, sleepy: boolean): MatterDeviceControl[] {
         const controls = new Array<MatterDeviceControl>();
+        const camera = current();
+        if (camera === undefined) {
+            return controls;
+        }
         if (camera.hasJpegSnapshots) {
             controls.push({
                 id: 'picture',
@@ -122,7 +132,7 @@ export class DeviceControls {
                 role: 'link.camera',
                 needsConnection: true,
                 refreshInterval: sleepy ? 0 : undefined,
-                getStateHandler: () => this.#picture(camera),
+                getStateHandler: () => this.#picture(current()),
             });
         }
 
@@ -138,7 +148,11 @@ export class DeviceControls {
                     needsConnection: true,
                     handler: async (_deviceId, _controlId, value) => {
                         // `false`: the button was let go. Each step ends by itself, so there is nothing to stop.
-                        if (value !== false && !(await camera.movePtzStep(field, direction))) {
+                        if (value === false) {
+                            return this.#sent(value);
+                        }
+                        const now = current();
+                        if (now === undefined || !(await now.movePtzStep(field, direction))) {
                             return this.#refused(`${camera.name}: the camera did not move ${field}`);
                         }
                         return this.#sent(value);
@@ -158,7 +172,8 @@ export class DeviceControls {
                 noTranslation: true,
                 needsConnection: true,
                 handler: async (_deviceId, _controlId, value) => {
-                    if (!(await camera.moveToPreset(value))) {
+                    const now = current();
+                    if (now === undefined || !(await now.moveToPreset(value))) {
                         return this.#refused(`${camera.name}: the camera did not move to preset ${String(value)}`);
                     }
                     return this.#sent(value);
@@ -217,12 +232,14 @@ export class DeviceControls {
     }
 
     /** A failed picture is an empty one: the GUI shows it as failed and asks again, an error would be a toast each time. */
-    async #picture(camera: CameraControlSource): Promise<ioBroker.State> {
+    async #picture(camera: CameraControlSource | undefined): Promise<ioBroker.State> {
         let picture = '';
-        try {
-            picture = await camera.takePicture();
-        } catch (error) {
-            this.#host.log.debug(`Cannot take a picture of ${camera.name}: ${errorText(error)}`);
+        if (camera !== undefined) {
+            try {
+                picture = await camera.takePicture();
+            } catch (error) {
+                this.#host.log.debug(`Cannot take a picture of ${camera.name}: ${errorText(error)}`);
+            }
         }
         const ts = Date.now();
         return { val: picture, ack: true, ts, lc: ts, from: `system.adapter.${this.#host.namespace}` };

@@ -348,7 +348,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
 
         if (isEnabled) {
             let deviceCount = 0;
-            for (const device of ioNode.devices.values()) {
+            for (const [endpointId, device] of ioNode.devices) {
                 const deviceInfo = this.#getNodeDeviceEntries(
                     device,
                     id,
@@ -357,6 +357,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
                     connectionType,
                     backgroundColor,
                     ioNode.icd !== undefined,
+                    () => this.#adapter.controllerNode?.nodes.get(id)?.devices.get(endpointId),
                 );
                 res.push(deviceInfo);
                 deviceCount++;
@@ -381,6 +382,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         nodeConnectionType: ConfigConnectionType,
         backgroundColor: 'primary' | 'secondary',
         sleepy: boolean,
+        current: () => GenericDeviceToIoBroker | undefined,
     ): DeviceInfo<string> {
         const icon = device.iconDeviceType;
         const data: DeviceInfo<string> = {
@@ -435,7 +437,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
             });
         }
 
-        const controls = this.#getDeviceControls(device, sleepy);
+        const controls = this.#getDeviceControls(device, sleepy, current);
         if (controls.length) {
             data.controls = controls;
         }
@@ -443,9 +445,17 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         return data;
     }
 
-    #getDeviceControls(device: GenericDeviceToIoBroker, sleepy: boolean): MatterDeviceControl[] {
+    /** `current` gives the device as the controller maps it now: a new configuration or a rebuild maps it again. */
+    #getDeviceControls(
+        device: GenericDeviceToIoBroker,
+        sleepy: boolean,
+        current: () => GenericDeviceToIoBroker | undefined,
+    ): MatterDeviceControl[] {
         if (device instanceof CameraToIoBroker) {
-            return this.#controls.camera(device, sleepy);
+            return this.#controls.camera(() => {
+                const camera = current();
+                return camera instanceof CameraToIoBroker ? camera : undefined;
+            }, sleepy);
         }
         if (device instanceof SpeakerToIoBroker) {
             return this.#controls.speaker(device);

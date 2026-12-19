@@ -89,7 +89,7 @@ async function stateOf(found: MatterDeviceControl): Promise<unknown> {
 describe('DeviceControls (device manager cards of cameras and speakers)', () => {
     describe('camera', () => {
         it('offers the picture, the buttons of each axis, the presets and the motion', () => {
-            const controls = new DeviceControls(new FakeHost()).camera(new FakeCamera(), false);
+            const controls = new DeviceControls(new FakeHost()).camera(() => new FakeCamera(), false);
             expect(controls.map(({ id, role }) => `${id} ${role}`)).to.deep.equal([
                 'picture link.camera',
                 'ptzLeft button.camera.left',
@@ -113,14 +113,20 @@ describe('DeviceControls (device manager cards of cameras and speakers)', () => 
             camera.ptzAxes = ['zoom'];
             camera.ptzPresets = [];
             camera.motionStateId = undefined;
-            const controls = new DeviceControls(new FakeHost()).camera(camera, false);
+            const controls = new DeviceControls(new FakeHost()).camera(() => camera, false);
             expect(controls.map(({ id }) => id)).to.deep.equal(['ptzZoomIn', 'ptzZoomOut']);
         });
 
         it('asks for the picture of a sleeping camera only on a click', () => {
             const host = new FakeHost();
-            const awake = control(new DeviceControls(host).camera(new FakeCamera(), false), 'picture');
-            const sleepy = control(new DeviceControls(host).camera(new FakeCamera(), true), 'picture');
+            const awake = control(
+                new DeviceControls(host).camera(() => new FakeCamera(), false),
+                'picture',
+            );
+            const sleepy = control(
+                new DeviceControls(host).camera(() => new FakeCamera(), true),
+                'picture',
+            );
             expect(awake.refreshInterval).to.equal(undefined);
             expect(sleepy.refreshInterval).to.equal(0);
         });
@@ -128,7 +134,10 @@ describe('DeviceControls (device manager cards of cameras and speakers)', () => 
         it('returns the picture, and an empty one with a debug line when the camera cannot take it', async () => {
             const host = new FakeHost();
             const camera = new FakeCamera();
-            const picture = control(new DeviceControls(host).camera(camera, false), 'picture');
+            const picture = control(
+                new DeviceControls(host).camera(() => camera, false),
+                'picture',
+            );
             expect(await stateOf(picture)).to.include({ val: 'data:image/jpeg;base64,/9j/2Q==', ack: true });
 
             camera.pictureFailure = new Error('The camera is in privacy mode');
@@ -138,7 +147,10 @@ describe('DeviceControls (device manager cards of cameras and speakers)', () => 
 
         it('moves a step for each press, nothing when the button is let go, and reports a refusal', async () => {
             const camera = new FakeCamera();
-            const left = control(new DeviceControls(new FakeHost()).camera(camera, false), 'ptzLeft');
+            const left = control(
+                new DeviceControls(new FakeHost()).camera(() => camera, false),
+                'ptzLeft',
+            );
             expect(await press(left, true)).to.include({ val: true, ack: false });
             expect(await press(left, false)).to.include({ val: false, ack: false });
             expect(camera.moves).to.deep.equal(['pan -1']);
@@ -152,7 +164,10 @@ describe('DeviceControls (device manager cards of cameras and speakers)', () => 
 
         it('moves to the selected preset and reports a refusal', async () => {
             const camera = new FakeCamera();
-            const preset = control(new DeviceControls(new FakeHost()).camera(camera, false), 'ptzPreset');
+            const preset = control(
+                new DeviceControls(new FakeHost()).camera(() => camera, false),
+                'ptzPreset',
+            );
             expect(preset.options).to.deep.equal([{ value: '1', label: 'Door' }]);
             expect(await press(preset, '1')).to.include({ val: '1', ack: false });
             expect(camera.moves).to.deep.equal(['preset 1']);
@@ -162,6 +177,26 @@ describe('DeviceControls (device manager cards of cameras and speakers)', () => 
                 'error.message',
                 'Door camera: the camera did not move to preset 1',
             );
+        });
+        it('sends the commands to the camera as it is mapped when the button is pressed', async () => {
+            const first = new FakeCamera();
+            let current: FakeCamera | undefined = first;
+            const controls = new DeviceControls(new FakeHost()).camera(() => current, false);
+            const second = new FakeCamera();
+            current = second;
+            await press(control(controls, 'ptzLeft'), true);
+            await press(control(controls, 'ptzPreset'), '1');
+            expect(first.moves).to.deep.equal([]);
+            expect(second.moves).to.deep.equal(['pan -1', 'preset 1']);
+
+            current = undefined;
+            expect(await press(control(controls, 'ptzLeft'), true)).to.have.property('error');
+            expect(await press(control(controls, 'ptzPreset'), '1')).to.have.property('error');
+            expect(await stateOf(control(controls, 'picture'))).to.include({ val: '' });
+        });
+
+        it('offers nothing for a camera that is no longer mapped', () => {
+            expect(new DeviceControls(new FakeHost()).camera(() => undefined, false)).to.deep.equal([]);
         });
     });
 

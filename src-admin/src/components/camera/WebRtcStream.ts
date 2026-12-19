@@ -62,8 +62,13 @@ class StreamAttempt {
     /** The backend answered the start with an error, so no session exists to stop. */
     startRefused = false;
     releasable = new Array<CameraStreamRef>();
-    /** Found before `camera_start_stream` was sent; the key names no session until then. */
+    /**
+     * Candidates not sent yet. They wait until `camera_start_stream` is sent, since the key names no session
+     * before that. They also wait while an earlier send is unanswered, so candidates the browser reports one
+     * by one go out in few commands.
+     */
     readonly localCandidates = new Array<WebRtcIceCandidate>();
+    sendingCandidates = false;
     /** The camera's candidates received before its answer was applied. */
     readonly remoteCandidates = new Array<WebRtcIceCandidate>();
     stopSignalling: (() => void) | null = null;
@@ -315,19 +320,17 @@ export class WebRtcStream {
             }
 
             pc.onicecandidate = ev => {
+                // The null event ends gathering for all m-lines and carries no m-line to send. The empty
+                // candidate before it ends one m-line and is sent: §11.5.6.6 names ending gathering as a use.
                 if (ev.candidate === null) {
                     return;
                 }
-                const candidate: WebRtcIceCandidate = {
+                attempt.localCandidates.push({
                     candidate: ev.candidate.candidate,
                     sdpMid: ev.candidate.sdpMid,
                     sdpMLineIndex: ev.candidate.sdpMLineIndex,
-                };
-                if (attempt.starting === null) {
-                    attempt.localCandidates.push(candidate);
-                    return;
-                }
-                this.#sendLocalIceCandidates(attempt, [candidate]);
+                });
+                void this.#sendLocalIceCandidates(attempt);
             };
             pc.onconnectionstatechange = () => {
                 console.log('[camera] connectionState ->', pc.connectionState);
@@ -380,9 +383,7 @@ export class WebRtcStream {
                 client_session_key: attempt.key,
             });
             attempt.starting = starting;
-            if (attempt.localCandidates.length > 0) {
-                this.#sendLocalIceCandidates(attempt, attempt.localCandidates.splice(0));
-            }
+            void this.#sendLocalIceCandidates(attempt);
             const result = await starting;
             attempt.session = { id: result.webrtc_session_id, result };
             attempt.releasable = streamsToRelease(result);
@@ -664,15 +665,32 @@ export class WebRtcStream {
         }
     }
 
-    #sendLocalIceCandidates(attempt: StreamAttempt, candidates: WebRtcIceCandidate[]): void {
-        attempt.client
-            .sendCommand('camera_provide_ice_candidates', {
-                node_id: this.#options.nodeId,
-                endpoint_id: this.#options.endpointId,
-                client_session_key: attempt.key,
-                ice_candidates: candidates,
-            })
-            .catch(err => console.warn('[camera] sending ICE candidates failed', err));
+    /**
+     * Sends all held candidates in one command, one command at a time, until none are held. Does nothing before
+     * `camera_start_stream` is sent, while a send is unanswered, or once the attempt is retired (a refused start
+     * retires it at once). A failed send is logged and its candidates are not sent again. Never rejects.
+     */
+    async #sendLocalIceCandidates(attempt: StreamAttempt): Promise<void> {
+        if (attempt.sendingCandidates) {
+            return;
+        }
+        attempt.sendingCandidates = true;
+        try {
+            while (attempt.starting !== null && attempt.stopped === null && attempt.localCandidates.length > 0) {
+                try {
+                    await attempt.client.sendCommand('camera_provide_ice_candidates', {
+                        node_id: this.#options.nodeId,
+                        endpoint_id: this.#options.endpointId,
+                        client_session_key: attempt.key,
+                        ice_candidates: attempt.localCandidates.splice(0),
+                    });
+                } catch (err) {
+                    console.warn('[camera] sending ICE candidates failed', err);
+                }
+            }
+        } finally {
+            attempt.sendingCandidates = false;
+        }
     }
 
     #fireStateChange(state: StreamState, errorMessage: string | null): void {

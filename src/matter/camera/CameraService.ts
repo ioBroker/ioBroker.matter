@@ -34,7 +34,7 @@ import type { CameraGuiEvent, GuiNodeId } from '../../ioBrokerTypes';
 import type { CameraSessionEnded, CameraStreamEvicted, ManagedSession } from './cameraTypes';
 import { MatterCameraDeviceIo, type CameraNodeAccess } from './MatterCameraDeviceIo';
 import { ServerError, ServerErrorCode } from './ServerError';
-import { StartingSessionSignalling, unknownClientSessionKey } from './startingSessionSignalling';
+import { iceCandidateSends, StartingSessionSignalling, unknownClientSessionKey } from './startingSessionSignalling';
 import { toProviderCommandFields, type SessionEstablishingCommandName } from './webRtcProviderArguments';
 import { WebRtcProviderSessions } from './WebRtcProviderSessions';
 import type { WebRtcCallbackData } from './wireTypes';
@@ -180,6 +180,8 @@ export class CameraService implements CameraNodeAccess {
     readonly #manager: CameraStreamManager;
     /** All pages share one: a `client_session_key` is unique per page, as the GUI puts its owner into it. */
     readonly #startingSessions = new StartingSessionSignalling();
+    /** The ICE send of each open session still running, keyed by node, endpoint and session id. */
+    readonly #openSessionIceSends = new Map<string, Promise<void>>();
     /** `closing` refuses commands while the sessions end; `closed` also sends no events. */
     #state: 'open' | 'closing' | 'closed' = 'open';
     readonly #onSessionVanished = (gone: ManagedSession): void => {
@@ -561,16 +563,37 @@ export class CameraService implements CameraNodeAccess {
             `node ${this.#options.formatNode(nodeId)} endpoint ${endpointId}`,
             command,
         );
-        await this.#invokeSignalling(nodeId, endpointId, commandName, fields);
+        await this.invokeWebRtcSignallingCommand({ nodeId, endpointId, commandName, fields });
         return null;
     }
 
-    /** Answers once the candidates were sent; for a session still starting, after the start's response. */
+    /**
+     * Answers once the candidates were sent; for a session still starting, after the start's response. Candidates
+     * that do not fit one Matter message go out in several invokes, each tried; the command answers the first
+     * failure. With a key, each invoke goes out only while the key still names the session, as for queued
+     * candidates.
+     */
     async #provideIceCandidates(args: unknown, owner: string): Promise<null> {
         const { nodeId, endpointId, session, candidates, fieldsFor } = parseIceCandidatesArgs(args);
         const provide = this.#iceCandidatesProvider(nodeId, endpointId);
+        const provideAll = async (webRtcSessionId: number, throwIfRenamed: () => void): Promise<void> => {
+            let failure: { error: unknown } | undefined;
+            for (const send of iceCandidateSends(candidates, candidate => candidate)) {
+                try {
+                    throwIfRenamed();
+                    await provide(fieldsFor(webRtcSessionId, send));
+                } catch (error) {
+                    failure ??= { error };
+                }
+            }
+            if (failure !== undefined) {
+                throw failure.error;
+            }
+        };
         if ('webRtcSessionId' in session) {
-            await provide(fieldsFor(session.webRtcSessionId));
+            await this.#inSessionOrder(nodeId, endpointId, session.webRtcSessionId, () =>
+                provideAll(session.webRtcSessionId, () => {}),
+            );
             return null;
         }
         const { clientSessionKey } = session;
@@ -585,12 +608,46 @@ export class CameraService implements CameraNodeAccess {
             await queued;
             return null;
         }
-        const webRtcSessionId = this.#trackedSessionId(nodeId, endpointId, owner)(clientSessionKey);
+        const trackedSessionId = this.#trackedSessionId(nodeId, endpointId, owner);
+        const webRtcSessionId = trackedSessionId(clientSessionKey);
         if (webRtcSessionId === undefined) {
             throw unknownClientSessionKey(clientSessionKey, nodeId, endpointId);
         }
-        await provide(fieldsFor(webRtcSessionId));
+        await this.#inSessionOrder(nodeId, endpointId, webRtcSessionId, () =>
+            provideAll(webRtcSessionId, () => {
+                if (trackedSessionId(clientSessionKey) !== webRtcSessionId) {
+                    throw unknownClientSessionKey(clientSessionKey, nodeId, endpointId);
+                }
+            }),
+        );
         return null;
+    }
+
+    /**
+     * Runs `send` after the previous ICE send for the same open session settled, so the invokes of one command
+     * are never interleaved with another command's and candidates reach the camera in the order the commands
+     * came. Sends for other sessions are not held.
+     */
+    async #inSessionOrder(
+        nodeId: NodeId,
+        endpointId: EndpointNumber,
+        webRtcSessionId: number,
+        send: () => Promise<void>,
+    ): Promise<void> {
+        const key = `${nodeId}/${endpointId}/${webRtcSessionId}`;
+        const previous = this.#openSessionIceSends.get(key);
+        const current = (async (): Promise<void> => {
+            await previous?.catch(() => {});
+            await send();
+        })();
+        this.#openSessionIceSends.set(key, current);
+        try {
+            await current;
+        } finally {
+            if (this.#openSessionIceSends.get(key) === current) {
+                this.#openSessionIceSends.delete(key);
+            }
+        }
     }
 
     #trackedSessionId(nodeId: NodeId, endpointId: EndpointNumber, owner: string) {
@@ -600,16 +657,17 @@ export class CameraService implements CameraNodeAccess {
 
     #iceCandidatesProvider(nodeId: NodeId, endpointId: EndpointNumber) {
         return (fields: Record<string, unknown>): Promise<void> =>
-            this.#invokeSignalling(nodeId, endpointId, 'ProvideIceCandidates', fields);
+            this.invokeWebRtcSignallingCommand({ nodeId, endpointId, commandName: 'ProvideIceCandidates', fields });
     }
 
     /** The session id is not checked against local records: the camera answers for ids it does not hold. */
-    async #invokeSignalling(
-        nodeId: NodeId,
-        endpointId: EndpointNumber,
-        commandName: 'ProvideAnswer' | 'ProvideIceCandidates',
-        fields: Record<string, unknown>,
-    ): Promise<void> {
+    async invokeWebRtcSignallingCommand(args: {
+        nodeId: NodeId;
+        endpointId: EndpointNumber;
+        commandName: 'ProvideAnswer' | 'ProvideIceCandidates';
+        fields: Record<string, unknown>;
+    }): Promise<void> {
+        const { nodeId, endpointId, commandName, fields } = args;
         this.#providerEndpoint(nodeId, endpointId);
         await this.invokeCommand(this.getNode(nodeId), {
             endpoint: endpointId,

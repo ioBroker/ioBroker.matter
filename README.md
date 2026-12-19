@@ -191,6 +191,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) The selected tab in the instance settings is visible again with the modern light theme of admin (#992)
+* (@Apollon77) Controller: setting the level of a light to 0 turns it off and the level stays 0. Switching it on then sets the maximum level; switching off with the power state keeps the level
 
 ### 1.4.1 (2026-12-13)
 * (@Apollon77) **IMPORTANT:** Node.js 22.19.0 or newer is required

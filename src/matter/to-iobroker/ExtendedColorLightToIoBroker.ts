@@ -27,6 +27,7 @@ export class ExtendedColorLightToIoBroker extends GenericElectricityDataDeviceTo
         LightingLevel,
         percent => this.#ioBrokerDevice.updateDimmer(percent),
         { min: LightingLevel.MIN, max: LightingLevel.MAX },
+        { ioBrokerLevel: () => (this.#ioBrokerDevice.hasDimmer() ? this.#ioBrokerDevice.getDimmer() : undefined) },
     );
     #colorTemperatureMinMireds = kelvinToMireds(20_000);
     #colorTemperatureMaxMireds = kelvinToMireds(1_000);
@@ -245,13 +246,19 @@ export class ExtendedColorLightToIoBroker extends GenericElectricityDataDeviceTo
             clusterId: OnOff.id,
             attributeName: 'onOff',
         });
+        this.registerStateChangeHandlerForAttribute({
+            endpointId: this.appEndpoint.number,
+            clusterId: OnOff.id,
+            attributeName: 'onOff',
+            matterValueChanged: value => this.#onOffLevel.deviceOnOffChanged(value),
+        });
 
         this.enableDeviceTypeStateForAttribute(PropertyType.Dimmer, {
             endpointId: this.appEndpoint.number,
             clusterId: LevelControl.id,
             attributeName: 'currentLevel',
             changeHandler: value => this.#onOffLevel.setLevel(value, this.#ioBrokerDevice.getTransitionTime()),
-            convertValue: value => LightingLevel.toPercent(value),
+            convertValue: value => this.#onOffLevel.levelPercent(value),
         });
 
         this.enableDeviceTypeStateForAttribute(PropertyType.Temperature, {

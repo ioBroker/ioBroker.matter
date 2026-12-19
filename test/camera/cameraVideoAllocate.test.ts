@@ -44,7 +44,7 @@ interface Profile {
 const BIT_RATE = { min: 10000, max: 2000000 };
 
 /**
- * A tested camera.s fixed stream profiles as raw `VideoStreamAllocate` probes found them: a 720p window at
+ * A tested camera's fixed stream profiles as raw `VideoStreamAllocate` probes found them: a 720p window at
  * 30 fps got stream id 1, wider windows id 3. None of the frame rate floor, the bit rate ceiling or
  * the key frame rule is published in an attribute.
  */

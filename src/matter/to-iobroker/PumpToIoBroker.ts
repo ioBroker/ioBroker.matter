@@ -74,6 +74,12 @@ export class PumpToIoBroker extends GenericElectricityDataDeviceToIoBroker {
             attributeName: 'onOff',
             changeHandler: (value: boolean) => this.#onOffLevel.setPower(value),
         });
+        this.registerStateChangeHandlerForAttribute({
+            endpointId,
+            clusterId: MatterOnOff.id,
+            attributeName: 'onOff',
+            matterValueChanged: value => this.#onOffLevel.deviceOnOffChanged(value),
+        });
 
         this.enableDeviceTypeStateForAttribute(PropertyType.Level, {
             endpointId,

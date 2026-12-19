@@ -38,7 +38,6 @@ import ioBrokerDeviceFabric, {
     identifyDeviceTypes,
 } from '../../src/matter/to-iobroker/ioBrokerFactory';
 import { GeneralMatterNode } from '../../src/matter/GeneralMatterNode';
-import { LightingLevel } from '../../src/matter/ConversionUtils';
 import type { MatterAdapter } from '../../src/main';
 import { BRIDGE_DISCRIMINATOR, BRIDGE_PASSCODE } from '../fixtures/bridgeConstants';
 import { ALL_ENDPOINTS, OWNED_CHILD_ENDPOINTS } from '../fixtures/testBridgeDefinition';
@@ -840,29 +839,33 @@ describe('Matter -> ioBroker controller mapping', function () {
         const stateOf = (id: string, name: string): ioBroker.State | undefined =>
             adapter.states.get(`${mapped.get(id)!.baseId}.${name}`);
 
-        it('turns a dimmer off for 0, keeps its level and shows that level in SET', async () => {
+        it('turns a dimmer off for 0 with SET staying 0, and on at the maximum level for ON_SET true', async () => {
             const endpoint = deviceEndpoint('dimmable');
             const level = endpoint.stateOf(LevelControlClient).currentLevel;
             expect(level).to.be.a('number');
             await writeState('dimmable', 'SET', 0);
             await eventually('dimmable is off', () => endpoint.stateOf(OnOffClient).onOff === false);
             expect(endpoint.stateOf(LevelControlClient).currentLevel).to.equal(level);
-            await eventually('SET shows the device level', () => stateOf('dimmable', 'SET')?.val !== 0);
-            expect(stateOf('dimmable', 'SET')).to.include({ val: LightingLevel.toPercent(level!), ack: true });
+            await eventually('SET is confirmed', () => stateOf('dimmable', 'SET')?.ack === true);
+            expect(stateOf('dimmable', 'SET')?.val).to.equal(0);
 
             await writeState('dimmable', 'ON_SET', true);
             await eventually('dimmable is on', () => endpoint.stateOf(OnOffClient).onOff === true);
-            expect(endpoint.stateOf(LevelControlClient).currentLevel).to.equal(level);
-            expect(stateOf('dimmable', 'SET')?.val).to.equal(LightingLevel.toPercent(level!));
+            await eventually(
+                'dimmable is at level 254',
+                () => endpoint.stateOf(LevelControlClient).currentLevel === 254,
+            );
+            await eventually('SET shows 100', () => stateOf('dimmable', 'SET')?.val === 100);
 
             await writeState('dimmable', 'ON_SET', false);
             await eventually('dimmable is off again', () => endpoint.stateOf(OnOffClient).onOff === false);
+            expect(stateOf('dimmable', 'SET')?.val).to.equal(100);
             await writeState('dimmable', 'SET', 1);
             await eventually('dimmable is on', () => endpoint.stateOf(OnOffClient).onOff === true);
             await eventually('dimmable is at level 3', () => endpoint.stateOf(LevelControlClient).currentLevel === 3);
         });
 
-        it('turns a colour light off for DIMMER 0, keeps its level and shows that level in DIMMER', async () => {
+        it('turns a colour light off for DIMMER 0 with DIMMER staying 0, and on for DIMMER above 0', async () => {
             const endpoint = deviceEndpoint('extendedcolor');
             await writeState('extendedcolor', 'ON', true);
             await eventually('extendedcolor is on', () => endpoint.stateOf(OnOffClient).onOff === true);
@@ -872,8 +875,8 @@ describe('Matter -> ioBroker controller mapping', function () {
             await writeState('extendedcolor', 'DIMMER', 0);
             await eventually('extendedcolor is off', () => endpoint.stateOf(OnOffClient).onOff === false);
             expect(endpoint.stateOf(LevelControlClient).currentLevel).to.equal(level);
-            await eventually('DIMMER shows the device level', () => stateOf('extendedcolor', 'DIMMER')?.val !== 0);
-            expect(stateOf('extendedcolor', 'DIMMER')).to.include({ val: LightingLevel.toPercent(level!), ack: true });
+            await eventually('DIMMER is confirmed', () => stateOf('extendedcolor', 'DIMMER')?.ack === true);
+            expect(stateOf('extendedcolor', 'DIMMER')?.val).to.equal(0);
 
             await writeState('extendedcolor', 'DIMMER', 50);
             await eventually('extendedcolor is on again', () => endpoint.stateOf(OnOffClient).onOff === true);

@@ -14,9 +14,13 @@ import { LevelControl, OnOff } from '@matter/main/clusters';
 import { FabricAuthority } from '@matter/main/protocol';
 import { createMatterTestEnvironment } from './helpers/matterTestEnvironment';
 import { MockControllerAdapter } from './helpers/mockControllerAdapter';
+import { FakeOnOffLevelDevice } from './helpers/fakeOnOffLevelDevice';
 import { SubscribeManager } from '../src/lib/SubscribeManager';
 import ioBrokerDeviceFabric from '../src/matter/to-iobroker/ioBrokerFactory';
 import type { GenericDeviceToIoBroker } from '../src/matter/to-iobroker/GenericDeviceToIoBroker';
+import type { OnOffLevelTarget } from '../src/matter/to-iobroker/OnOffLevelCommands';
+import { SpeakerToIoBroker } from '../src/matter/to-iobroker/SpeakerToIoBroker';
+import type { MatterAdapter } from '../src/main';
 
 /**
  * Drives an OnOff report of a speaker through `GenericDeviceToIoBroker.handleChangedAttribute`, the entry point
@@ -98,6 +102,15 @@ function seedSpeaker(store: Store, fabricIndex: number, onOff: boolean): void {
     };
 }
 
+/** The device the speaker under test sends its commands to; set before the speaker is created. */
+let commandTarget: FakeOnOffLevelDevice;
+
+class SpeakerWithFakeCommands extends SpeakerToIoBroker {
+    protected override get onOffLevelTarget(): OnOffLevelTarget {
+        return commandTarget;
+    }
+}
+
 async function createControllerNode(environment: Environment): Promise<ServerNode> {
     return ServerNode.create(ServerNode.RootEndpoint.with(ControllerBehavior), {
         environment,
@@ -108,9 +121,11 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
     });
 }
 
+/** With `target`, the speaker sends its commands to it instead of the peer. */
 async function withSpeaker(
     onOff: boolean,
     action: (device: GenericDeviceToIoBroker, adapter: MockControllerAdapter) => Promise<void>,
+    target?: FakeOnOffLevelDevice,
 ): Promise<void> {
     const environment = await createMatterTestEnvironment('speaker-mute-report');
     const storage = environment.get(StorageService);
@@ -136,15 +151,30 @@ async function withSpeaker(
         const [peer] = [...controller.peers];
         const endpoint = peer.endpoints.for(1);
         await adapter.extendObjectAsync(BASE_ID, { type: 'device', common: { name: 'speaker' }, native: {} });
-        device = await ioBrokerDeviceFabric(
-            peer,
-            endpoint,
-            peer,
-            adapter as unknown as ioBroker.Adapter,
-            BASE_ID,
-            'controller.node.info.connection',
-            'speaker',
-        );
+        if (target === undefined) {
+            device = await ioBrokerDeviceFabric(
+                peer,
+                endpoint,
+                peer,
+                adapter as unknown as ioBroker.Adapter,
+                BASE_ID,
+                'controller.node.info.connection',
+                'speaker',
+            );
+        } else {
+            commandTarget = target;
+            device = new SpeakerWithFakeCommands(
+                peer,
+                endpoint,
+                peer,
+                adapter as unknown as MatterAdapter,
+                BASE_ID,
+                'Speaker',
+                'controller.node.info.connection',
+                'speaker',
+            );
+            await device.init();
+        }
         await action(device, adapter);
     } finally {
         await device?.destroy();
@@ -162,6 +192,9 @@ const reportOnOff = (device: GenericDeviceToIoBroker, onOff: boolean): Promise<v
         attributeName: 'onOff',
         value: onOff,
     });
+
+const writeByUser = (name: string, val: ioBroker.StateValue): Promise<void> =>
+    SubscribeManager.observer(`${BASE_ID}.${name}`, { val, ack: false, ts: Date.now(), lc: Date.now(), from: 'test' });
 
 describe('SpeakerToIoBroker (controller: Matter reports to ioBroker states)', () => {
     it('shows OnOff false as MUTE true and OnOff true as MUTE false', async () => {
@@ -199,5 +232,23 @@ describe('SpeakerToIoBroker (controller: Matter reports to ioBroker states)', ()
             expect(adapter.valueOf(BASE_ID, 'SET')).to.equal(100);
             expect(adapter.valueOf(BASE_ID, 'MUTE')).to.equal(true);
         });
+    }).timeout(20000);
+
+    it('passes OnOff reports to the commands, so a volume write after an unmute by another controller sends only MoveToLevel', async () => {
+        const speaker = new FakeOnOffLevelDevice(true, 100);
+        speaker.offFades = true;
+        await withSpeaker(
+            true,
+            async device => {
+                await writeByUser('MUTE', true);
+                speaker.onOff = false;
+                await reportOnOff(device, false);
+                speaker.onOff = true;
+                await reportOnOff(device, true);
+                await writeByUser('SET', 30);
+                expect(speaker.commands).to.deep.equal(['off', 'moveToLevel 76 null']);
+            },
+            speaker,
+        );
     }).timeout(20000);
 });

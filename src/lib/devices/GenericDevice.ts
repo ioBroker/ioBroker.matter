@@ -473,6 +473,12 @@ export abstract class GenericDevice extends EventEmitter {
         return this.#properties;
     }
 
+    /** The states that read and write a property, if the device has it. */
+    getPropertyStateIds(type: PropertyType): { read?: string; write?: string } | undefined {
+        const property = this.#properties[type];
+        return property === undefined ? undefined : { read: property.read, write: property.write };
+    }
+
     /** The states the device reads, writes and follows, for the message `getStateUsages` */
     get stateIds(): DeviceStateIds {
         const read = new Set<string>();

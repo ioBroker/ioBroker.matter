@@ -109,7 +109,12 @@ import { readdir, stat, mkdir, unlink } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { join } from 'node:path';
 import { OtaProviderEndpoint } from '@matter/main/endpoints';
-import { CameraControllerEndpoint, CameraService, type CameraMessageCommand } from './camera/CameraService';
+import {
+    CameraControllerEndpoint,
+    CameraService,
+    type CameraMessageCommand,
+    type SnapshotOptions,
+} from './camera/CameraService';
 import type { SnapshotResult } from './camera/CameraStreamManager';
 
 const SHUTDOWN_STEP_BUDGET = Seconds(2);
@@ -1219,15 +1224,19 @@ class Controller implements GeneralNode {
     }
 
     /**
-     * Takes a snapshot of a camera endpoint of a paired node, for its snapshot state and its device manager card.
-     * `codec` limits it to one image codec.
+     * Takes a snapshot of a camera endpoint of a paired node, for its snapshot state and the views of the device
+     * manager. See {@link CameraService.snapshot} for the options.
      */
-    async captureCameraSnapshot(nodeId: NodeId, endpointId: EndpointNumber, codec?: number): Promise<SnapshotResult> {
+    async captureCameraSnapshot(
+        nodeId: NodeId,
+        endpointId: EndpointNumber,
+        options?: SnapshotOptions,
+    ): Promise<SnapshotResult> {
         const service = this.#cameraService;
         if (service === undefined) {
             throw new Error('Camera support is not available. Is the controller running?');
         }
-        return service.snapshot(nodeId, endpointId, codec);
+        return service.snapshot(nodeId, endpointId, options);
     }
 
     /** Ends the camera live views of one admin page (`owner`). */

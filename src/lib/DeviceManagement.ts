@@ -10,38 +10,24 @@ import type {
     JsonFormSchema,
     JsonFormData,
     ConfigConnectionType,
-    ControlRole,
-    ControlState,
     DeviceLoadContext,
-    ErrorResponse,
     StatusIndicator,
 } from '@iobroker/dm-utils';
 import { DeviceManagement, ACTIONS } from '@iobroker/dm-utils';
-import { ErrorCodes } from '@iobroker/dm-utils/build/types/errorCodes';
 import { GeneralMatterNode, type NodeDetails } from '../matter/GeneralMatterNode';
 import { GenericDeviceToIoBroker } from '../matter/to-iobroker/GenericDeviceToIoBroker';
 import { CameraToIoBroker } from '../matter/to-iobroker/CameraToIoBroker';
 import { SpeakerToIoBroker } from '../matter/to-iobroker/SpeakerToIoBroker';
-import type { DeviceAction, DeviceControl } from '@iobroker/dm-utils/build/types/base';
+import type { DeviceAction } from '@iobroker/dm-utils/build/types/base';
 import { inspect } from 'node:util';
 import { convertDataToJsonConfig } from './JsonConfigUtils';
+import { DeviceControls, type MatterDeviceControl } from './DeviceControls';
 import { logControllerEndpoint } from '../matter/ControllerEndpointStructureInspector';
 import { SpecificationVersion } from '@matter/main/types';
 import { ClientNodePhysicalProperties, CommissioningClient, isObject } from '@matter/main';
 import { BasicInformationClient } from '@matter/main/behaviors';
 import { PeerAddress } from '@matter/main/protocol';
-import {
-    CAMERA_ICON,
-    ICD_LIT_ICON,
-    PAN_LEFT_ICON,
-    PAN_RIGHT_ICON,
-    TILT_DOWN_ICON,
-    TILT_UP_ICON,
-    VOLUME_ICON,
-    VOLUME_OFF_ICON,
-    ZOOM_IN_ICON,
-    ZOOM_OUT_ICON,
-} from './icons';
+import { CAMERA_ICON, ICD_LIT_ICON } from './icons';
 import { formatDuration, formatDurationPerLanguage, icdWaitingLabel, icdWakeInstructionText } from '../matter/icdUtils';
 import { IcdMultiAdminConflictError, type IcdForeignAdmin, type NodeIcdManager } from '../matter/NodeIcdManager';
 import { VendorIds } from './vendorIDs';
@@ -56,64 +42,6 @@ import { ProgressHeartbeat } from './ProgressHeartbeat';
  */
 const ICD_PROGRESS_HEARTBEAT_MS = 2_500;
 
-type MatterDeviceControl = DeviceControl<'adapter', string>;
-
-/** The arrow and zoom buttons of a camera that moves mechanically, by the axis they move. */
-const PTZ_BUTTONS: readonly {
-    id: string;
-    field: 'pan' | 'tilt' | 'zoom';
-    direction: 1 | -1;
-    role: ControlRole;
-    icon: string;
-    description: string;
-}[] = [
-    {
-        id: 'ptzLeft',
-        field: 'pan',
-        direction: -1,
-        role: 'button.camera.left',
-        icon: PAN_LEFT_ICON,
-        description: 'Pan left',
-    },
-    {
-        id: 'ptzRight',
-        field: 'pan',
-        direction: 1,
-        role: 'button.camera.right',
-        icon: PAN_RIGHT_ICON,
-        description: 'Pan right',
-    },
-    { id: 'ptzUp', field: 'tilt', direction: 1, role: 'button.camera.up', icon: TILT_UP_ICON, description: 'Tilt up' },
-    {
-        id: 'ptzDown',
-        field: 'tilt',
-        direction: -1,
-        role: 'button.camera.down',
-        icon: TILT_DOWN_ICON,
-        description: 'Tilt down',
-    },
-    {
-        id: 'ptzZoomIn',
-        field: 'zoom',
-        direction: 1,
-        role: 'button.camera.zoomin',
-        icon: ZOOM_IN_ICON,
-        description: 'Zoom in',
-    },
-    {
-        id: 'ptzZoomOut',
-        field: 'zoom',
-        direction: -1,
-        role: 'button.camera.zoomout',
-        icon: ZOOM_OUT_ICON,
-        description: 'Zoom out',
-    },
-];
-
-function errorText(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
-
 function strToBool(str: string): boolean | null {
     if (str === 'true') {
         return true;
@@ -126,10 +54,12 @@ function strToBool(str: string): boolean | null {
 
 class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
     #adapter: MatterAdapter;
+    readonly #controls: DeviceControls;
 
     constructor(adapter: MatterAdapter) {
         super(adapter);
         this.#adapter = adapter;
+        this.#controls = new DeviceControls(adapter);
     }
 
     async getInstanceInfo(): Promise<InstanceDetails> {
@@ -513,163 +443,14 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         return data;
     }
 
-    /**
-     * The controls of an endpoint device. dm-gui-components 10.2+ shows those with a camera role as the camera of the
-     * card (picture, pan-tilt-zoom, presets and motion) and those with a media role as a player; older versions show
-     * them as ordinary controls. They need the connection: a GUI that knows `needsConnection` disables them while the
-     * node is offline.
-     */
     #getDeviceControls(device: GenericDeviceToIoBroker, sleepy: boolean): MatterDeviceControl[] {
         if (device instanceof CameraToIoBroker) {
-            return this.#getCameraControls(device, sleepy);
+            return this.#controls.camera(device, sleepy);
         }
         if (device instanceof SpeakerToIoBroker) {
-            return this.#getSpeakerControls(device);
+            return this.#controls.speaker(device);
         }
         return [];
-    }
-
-    #getCameraControls(camera: CameraToIoBroker, sleepy: boolean): MatterDeviceControl[] {
-        const controls: MatterDeviceControl[] = [];
-        // Only JPEG: few browsers show HEIC. Older GUIs show this control as an empty line and never ask for it.
-        if (camera.hasJpegSnapshots) {
-            controls.push({
-                id: 'picture',
-                type: 'info',
-                role: 'link.camera',
-                needsConnection: true,
-                // A sleeping camera answers late or not at all: a picture only after a click
-                refreshInterval: sleepy ? 0 : undefined,
-                getStateHandler: () => this.#getCameraPicture(camera),
-            });
-        }
-
-        const axes = camera.ptzAxes;
-        for (const { id, field, direction, role, icon, description } of PTZ_BUTTONS) {
-            if (axes.includes(field)) {
-                controls.push({
-                    id,
-                    type: 'button',
-                    role,
-                    icon,
-                    description: this.#adapter.getText(description),
-                    needsConnection: true,
-                    handler: async (_deviceId, _controlId, value) => {
-                        // `false`: the button was let go. Each step ends by itself, so there is nothing to stop.
-                        if (value !== false) {
-                            await camera.movePtzStep(field, direction);
-                        }
-                        return this.#controlState(value);
-                    },
-                });
-            }
-        }
-
-        const presets = camera.ptzPresets;
-        if (presets?.length) {
-            controls.push({
-                id: 'ptzPreset',
-                type: 'select',
-                role: 'level.camera.ptz',
-                label: this.#adapter.getText('Preset'),
-                options: presets,
-                noTranslation: true,
-                needsConnection: true,
-                handler: async (_deviceId, _controlId, value) => {
-                    await camera.moveToPreset(value);
-                    return this.#controlState(value);
-                },
-            });
-        }
-
-        const motionStateId = camera.motionStateId;
-        if (motionStateId) {
-            // dm-utils reads the state itself, as the control has a `stateId` and no `getStateHandler`
-            controls.push({
-                id: 'motion',
-                type: 'info',
-                role: 'sensor.motion',
-                stateId: motionStateId,
-                textTrue: this.#adapter.getText('Motion detected'),
-                textFalse: this.#adapter.getText('No motion'),
-            });
-        }
-        return controls;
-    }
-
-    #getSpeakerControls(speaker: SpeakerToIoBroker): MatterDeviceControl[] {
-        const { volume, mute } = speaker.playerStateIds;
-        const controls: MatterDeviceControl[] = [];
-        if (volume) {
-            controls.push({
-                id: 'volume',
-                type: 'slider',
-                role: 'level.volume',
-                stateId: volume,
-                min: 0,
-                max: 100,
-                unit: '%',
-                icon: VOLUME_ICON,
-                label: this.#adapter.getText('Volume'),
-                needsConnection: true,
-                handler: (_deviceId, _controlId, value) => this.#writeControlState(volume, value),
-            });
-        }
-        if (mute) {
-            controls.push({
-                id: 'mute',
-                type: 'icon',
-                role: 'media.mute',
-                stateId: mute,
-                icon: VOLUME_ICON,
-                iconOn: VOLUME_OFF_ICON,
-                description: this.#adapter.getText('Mute'),
-                needsConnection: true,
-                handler: (_deviceId, _controlId, value) => this.#writeControlState(mute, !!value),
-            });
-        }
-        return controls;
-    }
-
-    async #getCameraPicture(camera: CameraToIoBroker): Promise<ErrorResponse | ioBroker.State> {
-        try {
-            const picture = await camera.takePicture();
-            const ts = Date.now();
-            return { val: picture, ack: true, ts, lc: ts, from: `system.adapter.${this.#adapter.namespace}` };
-        } catch (error) {
-            // The card asks again and again: one failure is no warning
-            this.#adapter.log.debug(`Cannot take a picture of ${camera.name}: ${errorText(error)}`);
-            return {
-                error: {
-                    code: ErrorCodes.E_DEVICE_GET_STATE_UNKNOWN,
-                    message: `Cannot take a picture of ${camera.name}: ${errorText(error)}`,
-                },
-            };
-        }
-    }
-
-    /**
-     * Writes a control to its state as a user would: without ack, so the device sends it to the node and confirms it
-     * with ack once the node reports it.
-     */
-    async #writeControlState(stateId: string, value: ControlState): Promise<ErrorResponse | ioBroker.State> {
-        try {
-            await this.#adapter.setForeignStateAsync(stateId, value, false);
-        } catch (error) {
-            return {
-                error: {
-                    code: ErrorCodes.E_DEVICE_CONTROL_UNKNOWN,
-                    message: `Cannot write ${stateId}: ${errorText(error)}`,
-                },
-            };
-        }
-        return this.#controlState(value);
-    }
-
-    /** What the GUI shows after a control was sent: the sent value, until the state reports the node's one. */
-    #controlState(value: ControlState): ioBroker.State {
-        const ts = Date.now();
-        return { val: value, ack: false, ts, lc: ts, from: `system.adapter.${this.#adapter.namespace}` };
     }
 
     async #handleEnableOrDisableNode(

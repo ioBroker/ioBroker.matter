@@ -101,6 +101,12 @@ const PTZ_COLLECT_MS = 100;
 /** A step of the arrow and zoom buttons of the device manager is this part of the range of the axis. */
 const PTZ_STEPS = 20;
 
+/** The pictures of the device manager are at most this wide: its card and big view show no more. */
+const PICTURE_WIDTH = 1280;
+
+/** All views of the device manager share a picture younger than this, so their polls do not each ask the camera. */
+const PICTURE_REUSE_MS = 2_000;
+
 /** The field of `MptzRelativeMove` for each axis. */
 const PTZ_DELTA_FIELDS = { pan: 'panDelta', tilt: 'tiltDelta', zoom: 'zoomDelta' } as const satisfies Record<
     PtzField,
@@ -227,6 +233,8 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     #motionFromOccupancy = false;
     #presetIds = new Array<number>();
     #destroyed = false;
+    #picture?: { data: Promise<string>; takenAt?: number };
+    #ptzStepRunning = false;
     #snapshotQueue = Promise.resolve();
     #pendingPtz: CameraAvSettingsUserLevelManagement.Mptz = {};
     #ptzMove?: {
@@ -397,7 +405,9 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
             this.enableCustomStateForAttribute('ptzPreset', {
                 // Unknown presets keep the stored list until the first report, rather than emptying it
                 common: ptz.mptzPresets === undefined ? undefined : { states: presetStates(ptz.mptzPresets) },
-                changeHandler: value => this.moveToPreset(value),
+                changeHandler: async value => {
+                    await this.moveToPreset(value);
+                },
             });
             this.registerStateChangeHandlerForAttribute({
                 endpointId,
@@ -479,17 +489,22 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         }
     }
 
-    /** Moves the camera to the preset with the id `value`. Never rejects; a refusal is logged. */
-    async moveToPreset(value: unknown): Promise<void> {
+    /**
+     * Moves the camera to the preset with the id `value`. Never rejects: false if the camera has no such preset or
+     * refused the move, which is logged.
+     */
+    async moveToPreset(value: unknown): Promise<boolean> {
         const presetId = integerOf(value, { values: this.#presetIds });
         if (presetId === undefined) {
             this.#adapter.log.warn(`${this.name}: the camera has no preset ${JSON.stringify(value)}`);
-            return;
+            return false;
         }
         try {
             await this.appEndpoint.commandsOf(CameraAvSettingsUserLevelManagementClient).mptzMoveToPreset({ presetId });
+            return true;
         } catch (error) {
             this.#warnRefused(`move to preset ${presetId}`, error);
+            return false;
         }
     }
 
@@ -653,7 +668,7 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
         }
     }
 
-    /** Whether the camera takes JPEG snapshots, the image codec every browser shows. */
+    /** Whether the camera takes JPEG snapshots, which browsers show, unlike HEIC. */
     get hasJpegSnapshots(): boolean {
         if (!this.cameraSupport?.snapshot) {
             return false;
@@ -663,20 +678,41 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
     }
 
     /**
-     * Takes a JPEG snapshot for the card of the device manager and returns it as a `data:` URL. Unlike
-     * {@link takeSnapshot} it stores no file. Rejects when the camera cannot take it.
+     * A JPEG snapshot for the views of the device manager as a `data:` URL, at most {@link PICTURE_WIDTH} wide. Unlike
+     * {@link takeSnapshot} it stores no file. Calls while one is taken, or within {@link PICTURE_REUSE_MS} after it,
+     * get that picture. Rejects when the camera cannot take it.
      */
-    async takePicture(): Promise<string> {
+    takePicture(): Promise<string> {
+        const shared = this.#picture;
+        if (
+            shared !== undefined &&
+            (shared.takenAt === undefined || performance.now() - shared.takenAt < PICTURE_REUSE_MS)
+        ) {
+            return shared.data;
+        }
+        const picture: { data: Promise<string>; takenAt?: number } = { data: this.#capturePicture() };
+        this.#picture = picture;
+        picture.data.then(
+            () => (picture.takenAt = performance.now()),
+            () => {
+                if (this.#picture === picture) {
+                    this.#picture = undefined;
+                }
+            },
+        );
+        return picture.data;
+    }
+
+    async #capturePicture(): Promise<string> {
         const nodeId = this.node.state.commissioning.peerAddress?.nodeId;
         const controller = this.#adapter.controllerNode;
         if (nodeId === undefined || controller === undefined) {
             throw new Error('the controller is not running');
         }
-        const snapshot = await controller.captureCameraSnapshot(
-            nodeId,
-            this.appEndpoint.number,
-            CameraAvStreamManagement.ImageCodec.Jpeg,
-        );
+        const snapshot = await controller.captureCameraSnapshot(nodeId, this.appEndpoint.number, {
+            codec: CameraAvStreamManagement.ImageCodec.Jpeg,
+            resolution: { width: PICTURE_WIDTH },
+        });
         return `data:image/jpeg;base64,${Buffer.from(snapshot.data).toString('base64')}`;
     }
 
@@ -691,36 +727,47 @@ export class CameraToIoBroker extends GenericDeviceToIoBroker<CustomStatesRecord
 
     /**
      * Moves the camera one step on an axis: a {@link PTZ_STEPS}th of its range, at least 1. The device manager sends a
-     * step every 400 ms while its button is held, and the camera refuses a move while it still moves: such a step is
-     * dropped. Never rejects; any other refusal is logged.
+     * step every 400 ms while its button is held without waiting for the previous one. A step is dropped while the
+     * previous one still runs, and when the camera answers Busy, so the camera does not move on after the button is
+     * let go. Never rejects: false if the camera cannot move on that axis or refused the step, which is logged.
      */
-    async movePtzStep(field: PtzField, direction: 1 | -1): Promise<void> {
+    async movePtzStep(field: PtzField, direction: 1 | -1): Promise<boolean> {
         const axis = PTZ_AXES.find(axis => axis.field === field);
         const ptz = this.appEndpoint.maybeStateOf(CameraAvSettingsUserLevelManagementClient);
         if (axis === undefined || ptz === undefined || this.#destroyed) {
-            return;
+            return false;
+        }
+        if (this.#ptzStepRunning) {
+            this.#adapter.log.debug(`${this.name}: the previous step still runs, the step ${field} is dropped`);
+            return true;
         }
         const min = axis.min === undefined ? PTZ_ZOOM_MIN : numberOrUndefined(ptz[axis.min]);
         const max = numberOrUndefined(ptz[axis.max]);
         const step =
             min !== undefined && max !== undefined && max > min ? Math.max(1, Math.round((max - min) / PTZ_STEPS)) : 1;
         const delta = direction * step;
+        this.#ptzStepRunning = true;
         try {
             await this.appEndpoint
                 .commandsOf(CameraAvSettingsUserLevelManagementClient)
                 .mptzRelativeMove({ [PTZ_DELTA_FIELDS[field]]: delta });
+            return true;
         } catch (error) {
             if (StatusResponseError.of(error)?.code === Status.Busy) {
-                this.#adapter.log.debug(
-                    `${this.name}: the camera is still moving, the step ${field} ${delta} is dropped`,
-                );
-                return;
+                this.#adapter.log.debug(`${this.name}: the camera is busy, the step ${field} ${delta} is dropped`);
+                return true;
             }
             this.#warnRefused(`move ${field} by ${delta}`, error);
+            return false;
+        } finally {
+            this.#ptzStepRunning = false;
         }
     }
 
-    /** The presets of the camera with the labels of the preset state; undefined if it has no presets. */
+    /**
+     * The presets of the camera with the labels of the preset state: undefined without the MechanicalPresets feature,
+     * empty while the camera reports none.
+     */
     get ptzPresets(): { value: string; label: string }[] | undefined {
         const features = this.appEndpoint.behaviors.typeFor(CameraAvSettingsUserLevelManagementClient)?.features;
         if (!features?.mechanicalPresets) {

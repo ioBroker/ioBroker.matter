@@ -302,11 +302,14 @@ async function createControllerNode(environment: Environment): Promise<ServerNod
     });
 }
 
-interface SnapshotCall {
+interface SnapshotOptions {
+    codec?: number;
+    resolution?: { width?: number; height?: number };
+}
+
+interface SnapshotCall extends SnapshotOptions {
     nodeId: bigint;
     endpointId: number;
-    /** The image codec asked for, if any. */
-    codec?: number;
 }
 
 /** The mock adapter, plus file storage and the controller the snapshot state asks. */
@@ -319,10 +322,10 @@ class CameraTestAdapter extends MockControllerAdapter {
     /** Models an adapter that is stopping, whose setTimeout returns no timer. */
     timersStopped = false;
     controllerNode?: {
-        captureCameraSnapshot: (nodeId: bigint, endpointId: number, codec?: number) => Promise<unknown>;
+        captureCameraSnapshot: (nodeId: bigint, endpointId: number, options?: SnapshotOptions) => Promise<unknown>;
     } = {
-        captureCameraSnapshot: async (nodeId: bigint, endpointId: number, codec?: number) => {
-            this.snapshotCalls.push(codec === undefined ? { nodeId, endpointId } : { nodeId, endpointId, codec });
+        captureCameraSnapshot: async (nodeId: bigint, endpointId: number, options?: SnapshotOptions) => {
+            this.snapshotCalls.push({ nodeId, endpointId, ...options });
             if (this.snapshotFailure) {
                 throw this.snapshotFailure;
             }
@@ -1054,8 +1057,41 @@ describe('CameraToIoBroker for the device manager card', () => {
             expect(camera.hasJpegSnapshots).to.equal(true);
 
             expect(await camera.takePicture()).to.equal('data:image/jpeg;base64,/9j/2Q==');
-            expect(adapter.snapshotCalls).to.deep.equal([{ nodeId: NODE_ID, endpointId: 1, codec: JPEG }]);
+            expect(adapter.snapshotCalls).to.deep.equal([
+                { nodeId: NODE_ID, endpointId: 1, codec: JPEG, resolution: { width: 1280 } },
+            ]);
             expect(adapter.files.size).to.equal(0);
+        });
+    }).timeout(20000);
+
+    it('shares a picture between the views while it is taken and for 2 s after', async () => {
+        await withCamera({ deviceType: CAMERA, snapshotCodecs: [JPEG] }, async (device, adapter) => {
+            const camera = asCamera(device);
+            const now = performance.now.bind(performance);
+            let offset = 0;
+            performance.now = () => now() + offset;
+            try {
+                await Promise.all([camera.takePicture(), camera.takePicture()]);
+                await camera.takePicture();
+                expect(adapter.snapshotCalls).to.have.length(1);
+
+                offset = 2_000;
+                await camera.takePicture();
+                expect(adapter.snapshotCalls).to.have.length(2);
+            } finally {
+                performance.now = now;
+            }
+        });
+    }).timeout(20000);
+
+    it('asks the camera again after a picture failed', async () => {
+        await withCamera({ deviceType: CAMERA, snapshotCodecs: [JPEG] }, async (device, adapter) => {
+            const camera = asCamera(device);
+            adapter.snapshotFailure = new Error('The camera is in privacy mode');
+            await camera.takePicture().catch(() => undefined);
+            adapter.snapshotFailure = undefined;
+            expect(await camera.takePicture()).to.equal('data:image/jpeg;base64,/9j/2Q==');
+            expect(adapter.snapshotCalls).to.have.length(2);
         });
     }).timeout(20000);
 
@@ -1104,14 +1140,26 @@ describe('CameraToIoBroker for the device manager card', () => {
             const refusals = (): string[] => adapter.warnings.filter(message => message.includes('refused'));
 
             writes.commandStatus = Status.Busy;
-            await camera.movePtzStep('pan', 1);
+            expect(await camera.movePtzStep('pan', 1)).to.equal(true);
             expect(refusals()).to.deep.equal([]);
 
             writes.commandStatus = Status.Failure;
-            await camera.movePtzStep('pan', 1);
+            expect(await camera.movePtzStep('pan', 1)).to.equal(false);
             expect(refusals()).to.have.length(1);
             expect(refusals()[0]).to.include('move pan by 17');
             expect(adapter.errors).to.deep.equal([]);
+        });
+    }).timeout(20000);
+
+    it('drops a step while the previous one still runs', async () => {
+        await withCamera({ deviceType: CAMERA }, async (device, _adapter, writes) => {
+            const camera = asCamera(device);
+            const steps = await Promise.all([camera.movePtzStep('pan', 1), camera.movePtzStep('pan', 1)]);
+            expect(steps).to.deep.equal([true, true]);
+            expect(writes.commands).to.deep.equal([{ name: 'mptzRelativeMove', request: { panDelta: 17 } }]);
+
+            await camera.movePtzStep('pan', 1);
+            expect(writes.commands).to.have.length(2);
         });
     }).timeout(20000);
 
@@ -1122,8 +1170,12 @@ describe('CameraToIoBroker for the device manager card', () => {
                 { value: '1', label: 'Door' },
                 { value: '2', label: 'Preset 2' },
             ]);
-            await camera.moveToPreset('2');
+            expect(await camera.moveToPreset('2')).to.equal(true);
             expect(writes.commands).to.deep.equal([{ name: 'mptzMoveToPreset', request: { presetId: 2 } }]);
+
+            expect(await camera.moveToPreset('7')).to.equal(false);
+            writes.commandStatus = Status.Failure;
+            expect(await camera.moveToPreset('1')).to.equal(false);
         });
     }).timeout(20000);
 

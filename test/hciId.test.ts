@@ -11,6 +11,13 @@ describe('parseHciId', () => {
     it('rejects numbers outside 0 to 255', () => {
         expect(parseHciId('-1')).to.equal(undefined);
         expect(parseHciId('256')).to.equal(undefined);
+        expect(parseHciId('1e3')).to.equal(undefined);
+    });
+
+    it('rejects a value that is not a whole number as a whole', () => {
+        expect(parseHciId('1.5')).to.equal(undefined);
+        expect(parseHciId('255.9')).to.equal(undefined);
+        expect(parseHciId('1junk')).to.equal(undefined);
     });
 
     it('treats an empty or non-numeric setting as no setting', () => {

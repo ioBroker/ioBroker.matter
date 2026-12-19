@@ -75,6 +75,11 @@ export interface LevelRange {
  * an On that restores a stored level, like the On of a pump (Device Library § 5.5.6.1, Table 4), from overwriting
  * the new level. A device that is off moves with its default transition time.
  *
+ * A device counts as off from an Off this class sends until the device reports a change of OnOff or this class turns
+ * it on, because its last report can still say on: the device reports OnOff after the command, and a light can keep
+ * OnOff true during its Off fade. A level above 0 in that time turns the device on as in the "Device off" column. An
+ * Off that fails keeps this state of an earlier Off.
+ *
  * Power and level writes run one after another in the order they are called, so a write sees the state the previous
  * one left. A speaker passes "not muted" as power. The level is clamped to {@link levelRange}, which the converter sets
  * from the device's MinLevel and MaxLevel once they are known.
@@ -86,6 +91,8 @@ export class OnOffLevelCommands {
     readonly #ioBrokerLevel?: () => number | null | undefined;
     /** See the "Off pending" table of the class. */
     #levelZeroOffPending = false;
+    /** Whether the device counts as off after an Off this class sent, as the class describes. */
+    #offSent = false;
     #writes: Promise<void> = Promise.resolve();
     levelRange: LevelRange;
 
@@ -138,6 +145,7 @@ export class OnOffLevelCommands {
      */
     async deviceOnOffChanged(on: boolean): Promise<void> {
         this.#levelZeroOffPending = false;
+        this.#offSent = false;
         if (!on || this.#ioBrokerLevel?.() !== 0) {
             return;
         }
@@ -153,22 +161,26 @@ export class OnOffLevelCommands {
         return result;
     }
 
+    #isOn(): boolean {
+        return this.#target.isOn() && !this.#offSent;
+    }
+
     #holdsLevelZero(): boolean {
         return this.#levelZeroOffPending || (this.#ioBrokerLevel?.() === 0 && !this.#target.isOn());
     }
 
     async #setPower(on: boolean): Promise<void> {
         if (!on) {
-            await this.#target.off();
+            await this.#off();
             return;
         }
         if (this.#holdsLevelZero()) {
             await this.#turnOnAt(this.levelRange.max);
-            this.#levelZeroOffPending = false;
             await this.#updateIoBrokerLevel(this.#scale.toPercent(this.levelRange.max));
             return;
         }
         await this.#target.on();
+        this.#offSent = false;
     }
 
     async #setLevel(percent: number, transitionTime?: number | null): Promise<void> {
@@ -177,7 +189,7 @@ export class OnOffLevelCommands {
                 await this.#offKeepingLevelZero();
                 return;
             }
-            await this.#target.off();
+            await this.#off();
             // The device level does not change, so no attribute report would confirm the ioBroker write
             const currentLevel = this.#target.currentLevel();
             if (typeof currentLevel === 'number') {
@@ -187,14 +199,13 @@ export class OnOffLevelCommands {
         }
 
         const level = Math.min(Math.max(this.#scale.fromPercent(percent), this.levelRange.min), this.levelRange.max);
-        if (this.#target.isOn() && !this.#levelZeroOffPending) {
+        if (this.#isOn()) {
             await this.#target.moveToLevel(
                 level,
                 typeof transitionTime === 'number' ? Math.round(transitionTime / 100) : null,
             );
         } else {
             await this.#turnOnAt(level);
-            this.#levelZeroOffPending = false;
             if (this.#ioBrokerLevel !== undefined) {
                 await this.#updateIoBrokerLevel(this.#scale.toPercent(level));
             }
@@ -204,12 +215,23 @@ export class OnOffLevelCommands {
     async #offKeepingLevelZero(): Promise<void> {
         this.#levelZeroOffPending = this.#target.isOn();
         try {
-            await this.#target.off();
+            await this.#off();
         } catch (error) {
             this.#levelZeroOffPending = false;
             throw error;
         }
         await this.#updateIoBrokerLevel(0);
+    }
+
+    async #off(): Promise<void> {
+        const offSentBefore = this.#offSent;
+        this.#offSent = true;
+        try {
+            await this.#target.off();
+        } catch (error) {
+            this.#offSent = offSentBefore;
+            throw error;
+        }
     }
 
     /**
@@ -223,6 +245,8 @@ export class OnOffLevelCommands {
             await this.#target.on();
             await this.#target.moveToLevel(level, null);
         }
+        this.#offSent = false;
+        this.#levelZeroOffPending = false;
     }
 }
 

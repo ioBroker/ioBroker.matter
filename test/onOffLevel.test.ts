@@ -117,6 +117,116 @@ describe('OnOffLevelCommands (controller: ioBroker states to Matter commands)', 
     });
 });
 
+describe('OnOffLevelCommands after its own Off, while the last OnOff report still says on', () => {
+    /** A device whose OnOff report of the Off has not arrived yet. */
+    function deviceAfterOff(): FakeDevice {
+        const device = new FakeDevice(true, 127);
+        device.offFades = true;
+        return device;
+    }
+
+    it('pump: turns the pump on for a level above 0 after level 0', async () => {
+        const pump = new FakeDevice(true, 100);
+        pump.offFades = true;
+        const { commands } = commandsFor(pump, PumpLevel, { min: 1, max: 200 });
+        await commands.setLevel(0);
+        await commands.setLevel(30, 1000);
+        expect(pump.commands).to.deep.equal(['off', `moveToLevelWithOnOff ${PumpLevel.fromPercent(30)} null`]);
+    });
+
+    it('speaker: unmutes for a volume above 0 after volume 0', async () => {
+        const speaker = deviceAfterOff();
+        const { commands } = commandsFor(speaker, LightingLevel, { min: 0, max: 254 });
+        await commands.setLevel(0);
+        await commands.setLevel(30, 1000);
+        expect(speaker.commands).to.deep.equal(['off', 'moveToLevelWithOnOff 76 null']);
+    });
+
+    it('turns the device on for a level above 0 after power false', async () => {
+        const device = deviceAfterOff();
+        const { commands } = commandsFor(device);
+        await commands.setPower(false);
+        await commands.setLevel(30, 1000);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevelWithOnOff 76 null']);
+    });
+
+    it('moves with the transition time once the device reports OnOff again', async () => {
+        const device = deviceAfterOff();
+        const { commands } = commandsFor(device);
+        await commands.setPower(false);
+        device.onOff = false;
+        await commands.deviceOnOffChanged(false);
+        device.onOff = true;
+        await commands.deviceOnOffChanged(true);
+        await commands.setLevel(30, 1000);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevel 76 10']);
+    });
+
+    it('moves with the transition time after power true has turned the device on again', async () => {
+        const device = deviceAfterOff();
+        const { commands } = commandsFor(device);
+        await commands.setPower(false);
+        await commands.setPower(true);
+        await commands.setLevel(30, 1000);
+        expect(device.commands).to.deep.equal(['off', 'on', 'moveToLevel 76 10']);
+    });
+
+    it('moves with the transition time after a level write has turned the device on again', async () => {
+        const device = deviceAfterOff();
+        const { commands } = commandsFor(device);
+        await commands.setPower(false);
+        await commands.setLevel(30);
+        await commands.setLevel(40, 1000);
+        expect(device.commands).to.deep.equal([
+            'off',
+            'moveToLevelWithOnOff 76 null',
+            `moveToLevel ${LightingLevel.fromPercent(40)} 10`,
+        ]);
+    });
+
+    it('turns the device on for a level after a failed Off that followed a successful one', async () => {
+        const device = deviceAfterOff();
+        const { commands } = commandsFor(device);
+        await commands.setPower(false);
+        device.failing.add('off');
+        await commands.setPower(false).catch(() => undefined);
+        await commands.setLevel(30, 1000);
+        expect(device.commands).to.deep.equal(['off', 'off', 'moveToLevelWithOnOff 76 null']);
+    });
+
+    it('light: turns the light on for a level after level 0 and a failed power false', async () => {
+        const device = deviceAfterOff();
+        const ioBroker = { level: 50 };
+        const commands = new OnOffLevelCommands(
+            device,
+            LightingLevel,
+            async () => undefined,
+            { min: 1, max: 254 },
+            {
+                ioBrokerLevel: () => ioBroker.level,
+            },
+        );
+        ioBroker.level = 0;
+        await commands.setLevel(0);
+        device.failing.add('off');
+        await commands.setPower(false).catch(() => undefined);
+        ioBroker.level = 30;
+        await commands.setLevel(30, 1000);
+        expect(device.commands).to.deep.equal(['off', 'off', 'moveToLevelWithOnOff 76 null']);
+    });
+
+    it('moves with the transition time after an Off that failed', async () => {
+        const device = new FakeDevice(true, 127);
+        device.failing.add('off');
+        const { commands } = commandsFor(device);
+        let error: unknown;
+        await commands.setPower(false).catch(e => (error = e));
+        expect(error).to.be.an('error');
+        await commands.setLevel(30, 1000);
+        expect(device.commands).to.deep.equal(['off', 'moveToLevel 76 10']);
+    });
+});
+
 describe('OnOffLevelCommands with the ioBroker level (controller: lights)', () => {
     /** A light whose ioBroker level state takes the user writes and the level updates of the commands. */
     function lightFor(

@@ -68,6 +68,12 @@ export class SpeakerToIoBroker extends GenericElectricityDataDeviceToIoBroker {
             changeHandler: (muted: boolean) => this.#onOffLevel.setPower(!muted),
             convertValue: (onOff: boolean) => !onOff,
         });
+        this.registerStateChangeHandlerForAttribute({
+            endpointId: this.appEndpoint.number,
+            clusterId: OnOff.id,
+            attributeName: 'onOff',
+            matterValueChanged: value => this.#onOffLevel.deviceOnOffChanged(value),
+        });
 
         this.enableDeviceTypeStateForAttribute(PropertyType.Level, {
             endpointId: this.appEndpoint.number,

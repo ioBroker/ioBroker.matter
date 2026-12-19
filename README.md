@@ -198,6 +198,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Controller: an HCI id outside 0 to 255 is no longer passed to BLE; a warning names it and the default Bluetooth adapter is used
 * (@Apollon77) Controller: Fixed the start with BLE enabled on a host without a Bluetooth adapter. BLE commissioning is then not available (#996)
 * (@Apollon77) Added custom cluster definitions for the Zimi (0x1522fc00, 0x1522fc01) and Heiman clusters, and updated the Aqara Lighting, Yeelight and Apple thermostat definitions
+* (@Apollon77) Controller: Fixed writing raw cluster attribute states and invoking raw command states with structs, lists and octet strings (as hex text). The value a raw state shows for these can be written back unchanged; invalid input is logged and not sent
 
 ### 1.4.1 (2026-12-13)
 * (@Apollon77) **IMPORTANT:** Node.js 22.19.0 or newer is required

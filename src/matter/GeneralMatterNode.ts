@@ -1,5 +1,6 @@
 import {
     AttributeId,
+    asJson,
     ClusterBehavior,
     ClusterId,
     EventId,
@@ -68,6 +69,7 @@ import { VendorIds } from '../lib/vendorIDs';
 import { NodeIcdManager } from './NodeIcdManager';
 import { isConnectedForIoBroker } from './nodeConnection';
 import { formatPeerLogLabel } from './nodeLogLabel';
+import { describeRawStateInput, rawStateToMatterValue } from './rawStateValue';
 
 export type PairedNodeConfig = {
     nodeId: NodeId;
@@ -1521,7 +1523,9 @@ export class GeneralMatterNode {
                     unknown,
                     attrModel,
                 );
-                const writable = attrModel?.effectiveAccess?.writable ?? false;
+                const writeModel = attrModel?.effectiveAccess?.writable
+                    ? BehaviorType.schema.attributes(attributeId)
+                    : undefined;
                 await this.adapter.extendObjectAsync(attributeBaseId, {
                     type: 'state',
                     common: {
@@ -1529,8 +1533,9 @@ export class GeneralMatterNode {
                         role: 'state',
                         type: targetType,
                         read: true,
-                        write: writable,
+                        write: writeModel !== undefined,
                         states: targetStates,
+                        desc: writeModel && describeRawStateInput(writeModel),
                     },
                     native: {},
                 });
@@ -1547,17 +1552,22 @@ export class GeneralMatterNode {
                     );
                 }
 
-                if (writable && !unknown) {
-                    const capturedBehaviorId = behaviorId;
-                    const capturedAttrName = attrName;
+                if (writeModel !== undefined) {
                     const handler: SubscribeCallback = async state => {
                         if (!state || state.ack) {
                             return;
                         }
+                        const converted = rawStateToMatterValue(BehaviorType.supervisor, writeModel, state.val);
+                        if (!converted.ok) {
+                            this.adapter.log.warn(
+                                `Node ${this.logLabel}: Not writing ${attributeBaseId}: expected ${converted.expected}, ${converted.reason}`,
+                            );
+                            return;
+                        }
                         try {
-                            await (endpoint as any).setStateOf(capturedBehaviorId, { [capturedAttrName]: state.val });
-                        } catch (e: unknown) {
-                            this.adapter.log.warn(`Error: ${(e as Error).message}`);
+                            await endpoint.setStateOf(behaviorId, { [writeModel.propertyName]: converted.value });
+                        } catch (error) {
+                            this.adapter.log.warn(`Node ${this.logLabel}: Error writing ${attributeBaseId}: ${error}`);
                         }
                     };
                     this.#subscriptions.set(attributeBaseId, handler);
@@ -1610,7 +1620,8 @@ export class GeneralMatterNode {
             const acceptedCommandList: CommandId[] = clusterState.acceptedCommandList ?? [];
             for (const commandId of acceptedCommandList) {
                 const commandModel = clusterModel?.commands(commandId);
-                if (!commandModel) {
+                const requestModel = BehaviorType.schema.commands(commandId);
+                if (!commandModel || !requestModel) {
                     continue;
                 }
                 const commandName = camelize(commandModel.name);
@@ -1624,6 +1635,7 @@ export class GeneralMatterNode {
                         name: commandName,
                         role: hasArguments ? 'json' : 'button',
                         type: hasArguments ? 'string' : 'boolean',
+                        desc: hasArguments ? describeRawStateInput(requestModel) : undefined,
                         read: false,
                         write: true,
                     },
@@ -1636,30 +1648,23 @@ export class GeneralMatterNode {
                         return;
                     }
 
-                    let parsedValue: any;
+                    let request: unknown;
                     if (hasArguments) {
-                        try {
-                            parsedValue = JSON.parse(state.val as string);
-                        } catch {
-                            try {
-                                parsedValue = JSON.parse(`"${state.val}"`);
-                            } catch {
-                                this.adapter.log.info(
-                                    `Node ${this.logLabel}: ERROR: Could not parse value ${state.val} as JSON.`,
-                                );
-                                return;
-                            }
+                        const converted = rawStateToMatterValue(BehaviorType.supervisor, requestModel, state.val);
+                        if (!converted.ok) {
+                            this.adapter.log.warn(
+                                `Node ${this.logLabel}: Not invoking ${commandBaseId}: expected ${converted.expected}, ${converted.reason}`,
+                            );
+                            return;
                         }
-                    } else {
-                        parsedValue = undefined;
+                        request = converted.value;
                     }
 
                     try {
-                        await (endpoint as any).commandsOf(BehaviorType)[commandName](parsedValue, {
-                            asTimedRequest: commandModel.effectiveAccess.timed,
-                        });
-                    } catch (e: unknown) {
-                        this.adapter.log.warn(`Node ${this.logLabel}: Error: ${(e as Error).message}`);
+                        // matter.js sends a timed request by itself for a command the model marks as timed
+                        await endpoint.commandsOf(behaviorId)[commandName](request);
+                    } catch (error) {
+                        this.adapter.log.warn(`Node ${this.logLabel}: Error invoking ${commandBaseId}: ${error}`);
                     }
                 };
                 this.#subscriptions.set(commandBaseId, handler);
@@ -1840,7 +1845,7 @@ export class GeneralMatterNode {
         if (attributeValue === null || attributeValue === undefined) {
             value = null;
         } else if (targetType === 'object') {
-            value = Diagnostic.json(attributeValue);
+            value = asJson(attributeValue);
         } else if (targetType === 'number') {
             if (typeof attributeValue === 'number') {
                 value = attributeValue;
@@ -1853,7 +1858,7 @@ export class GeneralMatterNode {
             value = attributeValue.toString();
         } else {
             if (typeof attributeValue === 'object') {
-                value = Diagnostic.json(attributeValue);
+                value = asJson(attributeValue);
             } else {
                 value = attributeValue;
             }

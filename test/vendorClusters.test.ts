@@ -34,6 +34,7 @@ const NAMESPACE = 'controller';
 const FABRIC_LABEL = 'test-fabric';
 const PLUG_DEVICE_TYPE = 0x010a;
 const EVE_CLUSTER = 0x130afc01;
+const AQARA_LIGHTING_CLUSTER = 0x115ffc0f;
 const BASE_ID = 'controller.node.plug';
 const PEER_NODE_ID = 15398113178295236884n;
 
@@ -81,7 +82,11 @@ function seedEvePlug(store: Store, fabricIndex: number): void {
         '65533': 2,
         __version__: 2,
     };
-    store['nodes.peer1.endpoints.1.29'] = descriptor(PLUG_DEVICE_TYPE, [29, 6, EVE_CLUSTER], []);
+    store['nodes.peer1.endpoints.1.29'] = descriptor(
+        PLUG_DEVICE_TYPE,
+        [29, 6, EVE_CLUSTER, AQARA_LIGHTING_CLUSTER],
+        [],
+    );
     store['nodes.peer1.endpoints.1.6'] = {
         '0': true,
         '65528': [],
@@ -102,6 +107,16 @@ function seedEvePlug(store: Store, fabricIndex: number): void {
         '65532': {},
         '65533': 1,
         __version__: 4,
+    };
+    store[`nodes.peer1.endpoints.1.${AQARA_LIGHTING_CLUSTER}`] = {
+        [0x0011]: new Uint8Array([0x0f, 0x00]), // LedGridEnableMask, octstr
+        [0x0019]: { eavesWhiteLightCount: 2, eavesBlueLightCount: null }, // InstallationConfiguration, struct
+        '65528': [0x0b],
+        '65529': [0x0a], // PreviewEffect
+        '65531': [0x0011, 0x0019, 65528, 65529, 65531, 65532, 65533],
+        '65532': {},
+        '65533': 1,
+        __version__: 5,
     };
 }
 
@@ -226,6 +241,104 @@ describe('Custom cluster definitions (controller: vendor clusters to ioBroker st
                 adapter.states.delete(`${data}.0x130afc01.attributes.0x130a000a`);
                 await node.handleChangedAttributes(endpoint, eve, ['watt']);
                 expect(adapter.states.get(`${data}.0x130afc01.attributes.0x130a000a`)?.val).to.equal(57.5);
+            } finally {
+                await node.destroy();
+            }
+        });
+    }).timeout(20000);
+
+    it('writes a raw struct and octet string attribute and invokes a raw command in the shape matter.js expects', async () => {
+        await withEvePeer(async (peer, adapter) => {
+            const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+            const endpoint = peer.endpoints.for(1);
+            const writes = new Array<{ behavior: unknown; values: unknown }>();
+            const invokes = new Array<{ behavior: unknown; command: string; request: unknown }>();
+            // Stand-ins that only record, but refuse a behavior, attribute or command name the endpoint does not have
+            Object.defineProperty(endpoint, 'setStateOf', {
+                value: async (behavior: string, values: Record<string, unknown>): Promise<void> => {
+                    const state = endpoint.stateOf(behavior);
+                    for (const name of Object.keys(values)) {
+                        if (!(name in state)) {
+                            throw new Error(`${behavior} has no attribute ${name}`);
+                        }
+                    }
+                    writes.push({ behavior, values });
+                },
+            });
+            Object.defineProperty(endpoint, 'commandsOf', {
+                value: (behavior: string) => {
+                    const implementation: unknown = endpoint.behaviors.supported[behavior]?.prototype;
+                    return new Proxy(
+                        {},
+                        {
+                            get: (_commands, command) => {
+                                if (
+                                    typeof command !== 'string' ||
+                                    typeof implementation !== 'object' ||
+                                    implementation === null ||
+                                    !(command in implementation)
+                                ) {
+                                    throw new Error(`${behavior} has no command ${String(command)}`);
+                                }
+                                return async (request: unknown): Promise<void> => {
+                                    invokes.push({ behavior, command, request });
+                                };
+                            },
+                        },
+                    );
+                },
+            });
+            const aqara = `controller.${PEER_NODE_ID}.OnOffPlugInUnit-1.data.1.0x115ffc0f`;
+            const send = (id: string, val: ioBroker.StateValue): Promise<void> =>
+                SubscribeManager.observer(`${adapter.namespace}.${aqara}.${id}`, {
+                    val,
+                    ack: false,
+                    ts: 0,
+                    lc: 0,
+                    from: 'test',
+                });
+            try {
+                await node.applyConfiguration(
+                    {
+                        nodeId: NodeId(PEER_NODE_ID),
+                        exposeMatterApplicationClusterData: true,
+                        exposeMatterSystemClusterData: false,
+                    },
+                    true,
+                );
+                const structState = adapter.states.get(`${aqara}.attributes.0x0019`)?.val;
+                const maskState = adapter.states.get(`${aqara}.attributes.0x0011`)?.val;
+                expect(maskState, 'the read side shows hex').to.equal('"0f00"');
+                expect(adapter.objects.get(`${aqara}.attributes.0x0019`)?.common.desc).to.contain('a JSON object');
+                expect(adapter.objects.get(`${aqara}.attributes.0x0011`)?.common.desc).to.contain('hex byte string');
+                expect(adapter.objects.get(`${aqara}.commands.previewEffect`)?.common.desc).to.contain('hex strings');
+                if (typeof structState !== 'string' || maskState === undefined) {
+                    throw new Error('the raw attribute states were not written');
+                }
+
+                // What the read side wrote must be accepted unchanged
+                await send('attributes.0x0019', structState);
+                await send('attributes.0x0011', maskState);
+                await send('commands.previewEffect', '{"effectData":"4101ff"}');
+
+                expect(adapter.warns).to.deep.equal([]);
+                expect(writes).to.have.length(2);
+                expect(writes[0].values).to.deep.equal({
+                    installationConfiguration: { eavesWhiteLightCount: 2, eavesBlueLightCount: null },
+                });
+                expect(writes[1].values).to.deep.equal({ ledGridEnableMask: new Uint8Array([0x0f, 0x00]) });
+                expect(invokes).to.have.length(1);
+                expect(invokes[0].command).to.equal('previewEffect');
+                expect(invokes[0].request).to.deep.equal({ effectData: new Uint8Array([0x41, 0x01, 0xff]) });
+
+                await send('attributes.0x0019', '{"eavesWhiteLightCount":');
+                await send('commands.previewEffect', '{"effectData":"xyz"}');
+                expect(writes, 'no write for invalid input').to.have.length(2);
+                expect(invokes, 'no invoke for invalid input').to.have.length(1);
+                expect(adapter.warns).to.have.length(2);
+                expect(adapter.warns[0]).to.contain('attributes.0x0019');
+                expect(adapter.warns[0]).to.contain('expected a JSON object');
+                expect(adapter.warns[1]).to.contain('commands.previewEffect');
             } finally {
                 await node.destroy();
             }

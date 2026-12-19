@@ -250,5 +250,16 @@
     "Take a snapshot": "Momentopname maken",
     "Open the Matter adapter settings to see the camera.": "Open de instellingen van de Matter-adapter om de camera te zien.",
     "Bridge \"%s\"": "Bridge \"%s\"",
-    "Device \"%s\"": "Apparaat \"%s\""
+    "Device \"%s\"": "Apparaat \"%s\"",
+    "Pan left": "Naar links draaien",
+    "Pan right": "Naar rechts draaien",
+    "Tilt up": "Omhoog kantelen",
+    "Tilt down": "Omlaag kantelen",
+    "Zoom in": "Inzoomen",
+    "Zoom out": "Uitzoomen",
+    "Preset": "Voorinstelling",
+    "Motion detected": "Beweging gedetecteerd",
+    "No motion": "Geen beweging",
+    "Volume": "Volume",
+    "Mute": "Dempen"
 }

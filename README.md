@@ -199,6 +199,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Added custom cluster definitions for the Zimi (0x1522fc00, 0x1522fc01) and Heiman clusters, and updated the Aqara Lighting, Yeelight and Apple thermostat definitions
 * (@Apollon77) Controller: Fixed writing raw cluster attribute states and invoking raw command states with structs, lists and octet strings (as hex text). The value a raw state shows for these can be written back unchanged; invalid input is logged and not sent
 * (@Apollon77) Controller: Fixed raw 64-bit attribute values from 2^32 on that showed NaN. A value beyond ±(2^53 - 1) switches the state to type mixed and shows the exact value as text
+* (@Apollon77) Controller: Fixed raw attribute states that a report during setup could create without name and role, and a raw number state no longer gets the text 'NaN' for a value that is no number
 * (@Apollon77) Controller: a camera live view can be larger than 1280x720 when a resolution is picked instead of "Auto". The resolution list also shows the sizes the camera states for its streams
 * (@Apollon77) Controller: when a camera refuses a video size, the sizes the camera states are tried before halving further, so a 1440p request on a camera with 1080p and 360p streams gets 1080p instead of 360p
 * (@Apollon77) Controller: a picked camera resolution no longer reuses a smaller running stream of the camera

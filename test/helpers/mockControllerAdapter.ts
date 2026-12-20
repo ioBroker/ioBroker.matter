@@ -35,6 +35,10 @@ export class MockControllerAdapter {
     readonly warns = new Array<string>();
     /** Writes whose value does not have the `common.type` of the state, which js-controller warns about */
     readonly typeMismatches = new Array<string>();
+    /** Objects that extendObject created without a type, which js-controller would store as a broken partial object */
+    readonly partialObjects = new Array<string>();
+    /** State writes to an id that has no object yet */
+    readonly writesWithoutObject = new Array<string>();
     readonly #timers = new Set<NodeJS.Timeout>();
 
     readonly log = {
@@ -80,6 +84,9 @@ export class MockControllerAdapter {
     async extendObjectAsync(id: string, obj: Partial<ioBroker.Object>): Promise<void> {
         const key = this.#shortId(id);
         const existing = this.objects.get(key);
+        if (existing === undefined && obj.type === undefined) {
+            this.partialObjects.push(key);
+        }
         const common = deepMerge(existing?.common ?? {}, obj.common ?? {});
         this.objects.set(key, {
             ...(existing ?? {}),
@@ -127,6 +134,9 @@ export class MockControllerAdapter {
             typeof value === 'object' && value !== null && 'val' in value
                 ? ({ ack: true, ts: Date.now(), ...(value as object) } as ioBroker.State)
                 : ({ val: value as ioBroker.StateValue, ack: ack ?? true, ts: Date.now() } as ioBroker.State);
+        if (!this.objects.has(key)) {
+            this.writesWithoutObject.push(key);
+        }
         const type = this.objects.get(key)?.common.type;
         if (
             (type === 'number' || type === 'string' || type === 'boolean') &&

@@ -64,6 +64,16 @@ export interface EnabledEventProperty extends EnabledProperty {
     convertValue: (property: PropertyType, event: DecodedEventData<any>) => MaybePromise<any>;
 }
 
+/** The Matter attribute that backs a device type state, see `enableDeviceTypeStateForAttribute`. */
+export type AttributeStateSource = {
+    endpointId?: EndpointNumber;
+    clusterId?: ClusterId;
+    convertValue?: (value: any) => MaybePromise<any>;
+    changeHandler?: (value: any) => MaybePromise<void> | void;
+    pollAttribute?: boolean;
+    modes?: { [key: string]: string };
+} & ({ vendorSpecificAttributeId: AttributeId } | { attributeName?: string | string[] });
+
 export type GenericDeviceConfiguration = {
     pollInterval?: number;
 };
@@ -400,17 +410,7 @@ export abstract class GenericDeviceToIoBroker<C extends CustomStatesRecord = Emp
      * Enable a state for a Matter attribute if it exists and the property type is supported.
      * Important: provide attributeName for all standard Matter properties OR provide attributeId for vendor specific properties.
      */
-    protected enableDeviceTypeStateForAttribute(
-        type: PropertyType,
-        data?: {
-            endpointId?: EndpointNumber;
-            clusterId?: ClusterId;
-            convertValue?: (value: any) => MaybePromise<any>;
-            changeHandler?: (value: any) => MaybePromise<void> | void;
-            pollAttribute?: boolean;
-            modes?: { [key: string]: string };
-        } & ({ vendorSpecificAttributeId: AttributeId } | { attributeName?: string | string[] }),
-    ): void {
+    protected enableDeviceTypeStateForAttribute(type: PropertyType, data?: AttributeStateSource): void {
         const stateData = this.#deviceOptions.additionalStateData![type] ?? {};
         if (stateData.id !== undefined) {
             this.#adapter.log.debug(`State ${type} already enabled`);

@@ -263,9 +263,29 @@ export const BRIDGED_ENDPOINTS: BridgedEndpointSpec[] = [
         deviceType: 0x0072,
         expectedConverter: 'AirConditionerToIoBroker',
         expectedIoBrokerType: 'airCondition',
-        expectedStates: ['ACTUAL', 'MODE', 'POWER', 'SET', ...CONNECTION_STATES],
-        // MODE 3 is COOL in the ioBroker thermostat mode enum.
-        expectedValues: { ACTUAL: 24, SET: 20, MODE: 3, POWER: true },
+        expectedStates: [
+            'ACTUAL',
+            'AIRFLOW_DIRECTION',
+            'MODE',
+            'POWER',
+            'SET',
+            'SPEED',
+            'SPEED_LEVEL',
+            'SWING',
+            ...CONNECTION_STATES,
+        ],
+        // MODE 3 is COOL in the ioBroker thermostat mode enum, SPEED 2 is LOW, SWING 3 is VERTICAL and
+        // AIRFLOW_DIRECTION 1 is REVERSE.
+        expectedValues: {
+            ACTUAL: 24,
+            SET: 20,
+            MODE: 3,
+            POWER: true,
+            SPEED: 2,
+            SPEED_LEVEL: 30,
+            SWING: 3,
+            AIRFLOW_DIRECTION: 1,
+        },
     },
 ];
 

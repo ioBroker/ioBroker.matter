@@ -361,8 +361,18 @@ async function main(): Promise<void> {
                 systemMode: Thermostat.SystemMode.Cool,
                 controlSequenceOfOperation: Thermostat.ControlSequenceOfOperation.CoolingOnly,
             },
+            // OffLowHigh, so SPEED must offer only the LOW and HIGH steps the device has.
+            fanControl: {
+                fanMode: FanControl.FanMode.Low,
+                fanModeSequence: FanControl.FanModeSequence.OffLowHigh,
+                percentCurrent: 30,
+                percentSetting: 30,
+                rockSupport: { rockLeftRight: false, rockUpDown: true, rockRound: false },
+                rockSetting: { rockLeftRight: false, rockUpDown: true, rockRound: false },
+                airflowDirection: FanControl.AirflowDirection.Reverse,
+            },
         },
-        [ThermostatServer.with('Cooling')],
+        [ThermostatServer.with('Cooling'), FanControlServer.with('Rocking', 'AirflowDirection')],
     );
 
     // Not mapped by the adapter, so it exercises the UtilityOnlyToIoBroker fallback

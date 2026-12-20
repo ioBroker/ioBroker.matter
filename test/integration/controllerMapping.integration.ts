@@ -15,6 +15,7 @@ import { Logger, LogLevel, NodeConnectionState, Timestamp } from '@matter/main';
 import { AttributeId, ClusterId, EndpointNumber, EventNumber, NodeId, Priority } from '@matter/main/types';
 import {
     BridgedDeviceBasicInformationClient,
+    FanControlClient,
     LevelControlClient,
     OnOffClient,
     SwitchClient,
@@ -392,6 +393,19 @@ describe('Matter -> ioBroker controller mapping', function () {
             await pushAttribute('fannoonoff', FanControl.id, 'fanMode', FanControl.FanMode.High);
             expect(adapter.valueOf(baseId, 'POWER')).to.equal(true);
             expect(adapter.valueOf(baseId, 'SPEED')).to.equal(1);
+        });
+
+        it('carries a percentCurrent change of an air conditioner fan into SPEED_LEVEL', async () => {
+            const { baseId } = mapped.get('airconditioner')!;
+            expect(adapter.valueOf(baseId, 'SPEED_LEVEL')).to.equal(30);
+
+            await pushAttribute('airconditioner', FanControl.id, 'percentCurrent', 70);
+            expect(adapter.valueOf(baseId, 'SPEED_LEVEL')).to.equal(70);
+        });
+
+        it('offers only the fan steps of the fanModeSequence as SPEED of an air conditioner', () => {
+            const { baseId } = mapped.get('airconditioner')!;
+            expect(adapter.objects.get(`${baseId}.SPEED`)?.common.states).to.deep.equal({ 1: 'HIGH', 2: 'LOW' });
         });
 
         it('shows the lowest lighting and speaker level as 1 %, not as off', async () => {
@@ -925,6 +939,18 @@ describe('Matter -> ioBroker controller mapping', function () {
                 'dimmable startUpCurrentLevel is 0',
                 () => endpoint.stateOf(LevelControlClient).startUpCurrentLevel === 0,
             );
+        });
+
+        it('writes SPEED_LEVEL of an air conditioner as a rounded percentSetting within 0..100', async () => {
+            const endpoint = deviceEndpoint('airconditioner');
+            await writeState('airconditioner', 'SPEED_LEVEL', 42.6);
+            await eventually('percentSetting is 43', () => endpoint.stateOf(FanControlClient).percentSetting === 43);
+
+            await writeState('airconditioner', 'SPEED_LEVEL', 150);
+            await eventually('percentSetting is 100', () => endpoint.stateOf(FanControlClient).percentSetting === 100);
+
+            await writeState('airconditioner', 'SPEED_LEVEL', -5);
+            await eventually('percentSetting is 0', () => endpoint.stateOf(FanControlClient).percentSetting === 0);
         });
 
         it('writes a half percent pump setpoint as its Table 5 level', async () => {

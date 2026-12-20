@@ -36,25 +36,25 @@ export abstract class GenericElectricityDataDeviceToIoBroker<
                 endpointId,
                 clusterId,
                 attributeName: 'activePower',
-                convertValue: value => value / 1000,
+                convertValue: value => Number(value) / 1000,
             });
             this.enableDeviceTypeStateForAttribute(PropertyType.Current, {
                 endpointId,
                 clusterId,
                 attributeName: ['activeCurrent', 'rmsCurrent'],
-                convertValue: value => value / 1000,
+                convertValue: value => Number(value) / 1000,
             });
             this.enableDeviceTypeStateForAttribute(PropertyType.Voltage, {
                 endpointId,
                 clusterId,
                 attributeName: ['voltage', 'rmsVoltage'],
-                convertValue: value => value / 1000,
+                convertValue: value => Number(value) / 1000,
             });
             this.enableDeviceTypeStateForAttribute(PropertyType.Frequency, {
                 endpointId,
                 clusterId,
                 attributeName: 'frequency',
-                convertValue: value => value / 1000,
+                convertValue: value => Number(value) / 1000,
             });
             found = true;
         }

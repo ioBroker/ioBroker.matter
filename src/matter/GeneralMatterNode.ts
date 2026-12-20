@@ -1,14 +1,11 @@
 import {
     AttributeId,
-    asJson,
     ClusterBehavior,
-    ClusterId,
+    type ClusterId,
     EventId,
     type ChangeNotificationService,
     type EndpointNumber,
-    camelize,
     serialize,
-    type CommandId,
     type Endpoint,
     type NodeId,
     type SoftwareUpdateInfo,
@@ -40,26 +37,14 @@ import {
 } from '@matter/main/behaviors';
 import { PeerAddress, type DecodedEventData } from '@matter/main/protocol';
 import { ClusterLookup, SpecificationVersion } from '@matter/main/types';
-import { AttributeModel, Matter } from '@matter/main/model';
-import { keepsHexAttributeStateId } from './customClusterIds';
 import {
     AggregatorEndpointDefinition,
     BridgedNodeEndpointDefinition,
     type OtaProviderEndpoint,
 } from '@matter/main/endpoints';
 import type { MatterControllerConfig } from '../ioBrokerTypes';
-import { SubscribeManager } from '../lib';
-import type { SubscribeCallback } from '../lib/SubscribeManager';
 import { TeardownRegistry } from '../lib/TeardownRegistry';
-import {
-    bytesToIpV4,
-    bytesToIpV6,
-    bytesToMac,
-    commandHasFields,
-    decamelize,
-    toHex,
-    toUpperCaseHex,
-} from '../lib/utils';
+import { bytesToIpV4, bytesToIpV6, bytesToMac, decamelize, toHex, toUpperCaseHex } from '../lib/utils';
 import type { MatterAdapter } from '../main';
 import type { GenericDeviceToIoBroker } from './to-iobroker/GenericDeviceToIoBroker';
 import ioBrokerDeviceFabric, { childEndpointsAreOwnDevices, identifyDeviceTypes } from './to-iobroker/ioBrokerFactory';
@@ -69,42 +54,13 @@ import { VendorIds } from '../lib/vendorIDs';
 import { NodeIcdManager } from './NodeIcdManager';
 import { isConnectedForIoBroker } from './nodeConnection';
 import { formatPeerLogLabel } from './nodeLogLabel';
-import { describeRawStateInput, rawStateToMatterValue } from './rawStateValue';
+import { RawClusterStates } from './RawClusterStates';
 
 export type PairedNodeConfig = {
     nodeId: NodeId;
     exposeMatterApplicationClusterData: boolean;
     exposeMatterSystemClusterData: boolean;
 };
-
-const SystemClusters = new Set<ClusterId>([
-    ClusterId(0x0004), // Groups
-    ClusterId(0x0005), // Scenes
-    ClusterId(0x001d), // Descriptor
-    ClusterId(0x001e), // Binding
-    ClusterId(0x001f), // Access Control
-    ClusterId(0x002b), // Localization Configuration
-    ClusterId(0x002c), // Time Format Localization
-    ClusterId(0x002d), // Unit Localization
-    ClusterId(0x002e), // Power Source Configuration
-    ClusterId(0x0030), // General Commissioning
-    ClusterId(0x0031), // Network Commissioning
-    ClusterId(0x0032), // Diagnostic Logs
-    ClusterId(0x0033), // General Diagnostics
-    ClusterId(0x0034), // Software Diagnostics
-    ClusterId(0x0035), // Thread Network Diagnostics
-    ClusterId(0x0036), // Wi-Fi Network Diagnostics
-    ClusterId(0x0037), // Ethernet Network Diagnostics
-    ClusterId(0x0038), // Time Synchronization
-    ClusterId(0x0039), // Bridged Device Basic Information
-    ClusterId(0x0040), // Fixed Label
-    ClusterId(0x0041), // User Label
-    ClusterId(0x003c), // Administrator Commissioning
-    ClusterId(0x003e), // Node Operational Credentials
-    ClusterId(0x003f), // Group Key Management
-    ClusterId(0x0046), // ICD Management
-    ClusterId(0x0062), // Scenes Management
-]);
 
 export type GenericNodeConfiguration = {
     subscriptionMaxIntervalS?: number;
@@ -192,12 +148,8 @@ export class GeneralMatterNode {
     readonly icdModeStateId: string;
     exposeMatterApplicationClusterData: boolean;
     exposeMatterSystemClusterData: boolean;
-    #endpointMap = new Map<number, { baseId: string; endpoint: Endpoint }>();
     #deviceMap = new Map<number, GenericDeviceToIoBroker>();
-    #attributeTypeMap = new Map<string, ioBroker.CommonType>();
-    #attributeLeafIdMap = new Map<string, string>();
-    #eventMap = new Set<string>();
-    #subscriptions = new Map<string, SubscribeCallback>();
+    readonly #rawStates: RawClusterStates;
     #name?: string;
     #details: NodeDetails = {};
     #connectedAddress?: string;
@@ -267,6 +219,10 @@ export class GeneralMatterNode {
         this.exposeMatterApplicationClusterData = controllerConfig.defaultExposeMatterApplicationClusterData ?? false;
         this.exposeMatterSystemClusterData = controllerConfig.defaultExposeMatterSystemClusterData ?? false;
         this.#teardown = this.#newTeardownRegistry();
+        this.#rawStates = new RawClusterStates(adapter, this.nodeId, this.logLabel, () => ({
+            exposeMatterSystemClusterData: this.exposeMatterSystemClusterData,
+            exposeMatterApplicationClusterData: this.exposeMatterApplicationClusterData,
+        }));
     }
 
     #newTeardownRegistry(): TeardownRegistry {
@@ -286,10 +242,7 @@ export class GeneralMatterNode {
         this.#icd?.close();
         this.#icd = undefined;
 
-        for (const [id, handler] of this.#subscriptions) {
-            await SubscribeManager.unsubscribe(`${this.adapter.namespace}.${id}`, handler);
-        }
-        this.#subscriptions.clear();
+        await this.#rawStates.unsubscribeAll();
 
         for (const device of this.#deviceMap.values()) {
             // One endpoint that fails to tear down must not leave the rest of the node half destroyed
@@ -301,10 +254,7 @@ export class GeneralMatterNode {
         }
         this.#deviceMap.clear();
 
-        this.#endpointMap.clear();
-        this.#attributeTypeMap.clear();
-        this.#attributeLeafIdMap.clear();
-        this.#eventMap.clear();
+        this.#rawStates.clear();
     }
 
     get devices(): Map<number, GenericDeviceToIoBroker> {
@@ -1283,404 +1233,10 @@ export class GeneralMatterNode {
             }
         }
 
-        await this.#processEndpointRawDataStructure(endpoint, endpointDeviceBaseId, {
+        await this.#rawStates.setupEndpoint(endpoint, endpointDeviceBaseId, {
             exposeMatterSystemClusterData: customExposeMatterSystemClusterData,
             exposeMatterApplicationClusterData: customExposeMatterApplicationClusterData,
         });
-    }
-
-    async #processEndpointRawDataStructure(
-        endpoint: Endpoint,
-        endpointDeviceBaseId: string,
-        options?: {
-            exposeMatterSystemClusterData?: boolean;
-            exposeMatterApplicationClusterData?: boolean;
-        },
-        path?: number[],
-    ): Promise<void> {
-        this.adapter.log.info(
-            `${''.padStart((path?.length ?? 0) * 2)}Endpoint ${endpoint.number} (${String(endpoint.type?.name ?? endpoint.number)}):`,
-        );
-
-        const exposeMatterSystemClusterData =
-            options?.exposeMatterSystemClusterData ?? this.exposeMatterSystemClusterData;
-        const exposeMatterApplicationClusterData =
-            options?.exposeMatterApplicationClusterData ?? this.exposeMatterApplicationClusterData;
-
-        const id = endpoint.number;
-        if (id === undefined) {
-            this.adapter.log.warn(
-                `Node ${this.logLabel}: Endpoint ${String(endpoint.type?.name ?? 'unknown')} has no number!`,
-            );
-            return;
-        }
-        const endpointPath = path === undefined ? [id] : [...path, id];
-
-        const endpointDeviceBaseDataId = `${endpointDeviceBaseId}.data`;
-        if ((id === 0 && !exposeMatterSystemClusterData) || (id !== 0 && !exposeMatterApplicationClusterData)) {
-            await this.adapter.delObjectAsync(endpointDeviceBaseDataId, { recursive: true });
-            return;
-        }
-
-        await this.adapter.setObjectNotExists(endpointDeviceBaseDataId, {
-            type: 'folder',
-            common: {
-                name: `Raw endpoint ${id} data`,
-            },
-            native: {},
-        });
-
-        await this.initializeEndpointRawDataStates(endpoint, endpointDeviceBaseDataId, options, endpointPath.join('-'));
-
-        if (id === 0) {
-            return;
-        }
-
-        // Below the endpoint the device walk stopped at, every descendant belongs to that same device.
-        const ownsChildren = path !== undefined || !childEndpointsAreOwnDevices(id, identifyDeviceTypes(endpoint));
-        if (!ownsChildren) {
-            // Each of those children carries its raw data under its own device object, so a copy nested here
-            // would never be updated again.
-            await this.adapter.delObjectAsync(`${endpointDeviceBaseDataId}.data`, { recursive: true });
-            return;
-        }
-
-        for (const childEndpoint of endpoint.parts) {
-            await this.#processEndpointRawDataStructure(childEndpoint, endpointDeviceBaseDataId, options, endpointPath);
-        }
-    }
-
-    #getAttributeMapId(endpointId: number, clusterId: number, attributeId: number): string {
-        return `${endpointId}.${clusterId}.${attributeId}`;
-    }
-
-    #getAttributeStateLeafId(clusterId: number, attributeId: number, attrModel?: AttributeModel): string {
-        const cacheId = `${clusterId}.${attributeId}`;
-        if (attrModel === undefined) {
-            const cached = this.#attributeLeafIdMap.get(cacheId);
-            if (cached !== undefined) {
-                return cached;
-            }
-            attrModel = Matter.clusters(clusterId)?.attributes(attributeId);
-        }
-        const leafId =
-            attrModel && !keepsHexAttributeStateId(clusterId, attributeId)
-                ? camelize(attrModel.name)
-                : toHex(attributeId);
-        this.#attributeLeafIdMap.set(cacheId, leafId);
-        return leafId;
-    }
-
-    #getEventMapId(endpointId: number, clusterId: number, eventId: number): string {
-        return `${endpointId}.${clusterId}.${eventId}`;
-    }
-
-    #determineIoBrokerDatatype(
-        endpointId: number,
-        clusterId: number,
-        attributeId: number,
-        isUnknown: boolean,
-        attrModel?: AttributeModel,
-    ): { type: ioBroker.CommonType; states?: Record<number, string> } {
-        const knownType = this.#attributeTypeMap.get(this.#getAttributeMapId(endpointId, clusterId, attributeId));
-        if (knownType !== undefined) {
-            return { type: knownType };
-        }
-
-        let type: ioBroker.CommonType;
-        const states: Record<number, string> = {};
-        if (isUnknown) {
-            type = 'mixed';
-        } else {
-            const attributeModel = attrModel ?? Matter.clusters(clusterId)?.attributes(attributeId);
-            const effectiveType = attributeModel?.effectiveType;
-            const metatype = attributeModel?.effectiveMetatype;
-            if (metatype === undefined) {
-                type = 'mixed';
-            } else if (metatype.startsWith('int') || metatype.startsWith('uint')) {
-                if (metatype.endsWith('64')) {
-                    type = 'string';
-                } else {
-                    type = 'number';
-                }
-            } else if (metatype === 'float') {
-                type = 'number';
-            } else if (metatype.startsWith('enum')) {
-                type = 'number';
-                attributeModel?.members.forEach(member => {
-                    if (member.id === undefined || member.name === undefined) {
-                        return;
-                    }
-                    states[member.id] = member.name;
-                });
-            } else if (effectiveType === 'bool') {
-                type = 'boolean';
-            } else if (effectiveType === 'string') {
-                type = 'string';
-            } else {
-                type = 'object';
-            }
-        }
-        this.#attributeTypeMap.set(this.#getAttributeMapId(endpointId, clusterId, attributeId), type);
-        return { type, states: Object.keys(states).length > 0 ? states : undefined };
-    }
-
-    async initializeEndpointRawDataStates(
-        endpoint: Endpoint,
-        endpointDeviceBaseDataId: string,
-        options:
-            | {
-                  exposeMatterSystemClusterData?: boolean;
-                  exposeMatterApplicationClusterData?: boolean;
-              }
-            | undefined,
-        path: string,
-    ): Promise<void> {
-        if (endpoint.number === undefined) {
-            this.adapter.log.warn(
-                `Node ${this.logLabel}: Endpoint ${String(endpoint.type?.name ?? 'unknown')} has no number!`,
-            );
-            return;
-        }
-        const endpointBaseId = `${endpointDeviceBaseDataId}.${path}`;
-
-        const exposeMatterSystemClusterData =
-            options?.exposeMatterSystemClusterData ?? this.exposeMatterSystemClusterData;
-
-        this.#endpointMap.set(endpoint.number, { baseId: endpointBaseId, endpoint });
-
-        await this.adapter.setObjectNotExists(endpointBaseId, {
-            type: 'folder',
-            common: {
-                name: path,
-            },
-            native: {},
-        });
-
-        for (const [behaviorId, BehaviorType] of Object.entries(endpoint.behaviors.supported)) {
-            if (!ClusterBehavior.is(BehaviorType)) {
-                continue;
-            }
-            const clusterId = BehaviorType.cluster.id;
-            const clusterState = (endpoint.state as any)[behaviorId];
-            if (!clusterState) {
-                continue;
-            }
-            // TODO make Configurable
-            const clusterBaseId = `${endpointBaseId}.${toHex(clusterId)}`;
-            if (!exposeMatterSystemClusterData && SystemClusters.has(clusterId)) {
-                await this.adapter.delObjectAsync(clusterBaseId, { recursive: true });
-                continue;
-            }
-
-            const clusterModel = Matter.clusters(clusterId);
-            const clusterName = clusterModel?.name ?? `Cluster_${toHex(clusterId)}`;
-            await this.adapter.extendObjectAsync(clusterBaseId, {
-                type: 'folder',
-                common: {
-                    name: clusterName,
-                },
-                native: {
-                    nodeId: this.nodeId,
-                    endpointId: endpoint.number,
-                    clusterId,
-                },
-            });
-
-            const featureMap: Record<string, boolean> = clusterState.featureMap ?? {};
-            const globalIds = AttributeModel.globalIds;
-            const supportedFeatures = Object.entries(featureMap)
-                .filter(([, v]) => v === true)
-                .map(([k]) => k);
-            await this.adapter.setObjectNotExists(`${clusterBaseId}.supportedFeatures`, {
-                type: 'state',
-                common: {
-                    name: 'Supported Features',
-                    role: 'state',
-                    type: 'string',
-                    read: true,
-                    write: false,
-                },
-                native: {},
-            });
-            await this.adapter.setState(`${clusterBaseId}.supportedFeatures`, supportedFeatures.join(', '), true);
-
-            const attributeList: AttributeId[] = clusterState.attributeList ?? [];
-            let addedAttributes = 0;
-            for (const attributeId of attributeList) {
-                if (globalIds.has(attributeId)) {
-                    continue;
-                }
-                const attrModel = clusterModel?.attributes(attributeId);
-                const unknown = !attrModel;
-                const attrName = attrModel ? camelize(attrModel.name) : `unknownAttribute_${toHex(attributeId)}`;
-                const attributeBaseId = `${clusterBaseId}.attributes.${this.#getAttributeStateLeafId(clusterId, attributeId, attrModel)}`;
-
-                const { type: targetType, states: targetStates } = this.#determineIoBrokerDatatype(
-                    endpoint.number,
-                    clusterId,
-                    attributeId,
-                    unknown,
-                    attrModel,
-                );
-                const writeModel = attrModel?.effectiveAccess?.writable
-                    ? BehaviorType.schema.attributes(attributeId)
-                    : undefined;
-                await this.adapter.extendObjectAsync(attributeBaseId, {
-                    type: 'state',
-                    common: {
-                        name: attrName,
-                        role: 'state',
-                        type: targetType,
-                        read: true,
-                        write: writeModel !== undefined,
-                        states: targetStates,
-                        desc: writeModel && describeRawStateInput(writeModel),
-                    },
-                    native: {},
-                });
-                addedAttributes++;
-
-                // An attribute the peer never reported is absent from its state, so what is there is worth
-                // publishing whether or not the peer is reachable right now.
-                const attributeValue = clusterState[attributeId];
-                if (attributeValue !== undefined) {
-                    await this.adapter.setState(
-                        attributeBaseId,
-                        this.#formatAttributeServerValue(endpoint.number, attributeValue, targetType),
-                        true,
-                    );
-                }
-
-                if (writeModel !== undefined) {
-                    const handler: SubscribeCallback = async state => {
-                        if (!state || state.ack) {
-                            return;
-                        }
-                        const converted = rawStateToMatterValue(BehaviorType.supervisor, writeModel, state.val);
-                        if (!converted.ok) {
-                            this.adapter.log.warn(
-                                `Node ${this.logLabel}: Not writing ${attributeBaseId}: expected ${converted.expected}, ${converted.reason}`,
-                            );
-                            return;
-                        }
-                        try {
-                            await endpoint.setStateOf(behaviorId, { [writeModel.propertyName]: converted.value });
-                        } catch (error) {
-                            this.adapter.log.warn(`Node ${this.logLabel}: Error writing ${attributeBaseId}: ${error}`);
-                        }
-                    };
-                    this.#subscriptions.set(attributeBaseId, handler);
-                    await SubscribeManager.subscribe(`${this.adapter.namespace}.${attributeBaseId}`, handler);
-                }
-            }
-            if (addedAttributes > 0) {
-                await this.adapter.setObjectNotExists(`${clusterBaseId}.attributes`, {
-                    type: 'folder',
-                    common: {
-                        name: 'Attributes',
-                    },
-                    native: {},
-                });
-            }
-
-            let addedEvents = 0;
-            // matter.js delivers exactly the events of this schema, which follows the peer's features; the
-            // EventList attribute is deprecated (D) in the specification and current devices do not report it
-            for (const eventModel of BehaviorType.schema.conformant.events) {
-                const eventId = EventId(eventModel.id);
-                const eventName = camelize(eventModel.name);
-                const eventBaseId = `${clusterBaseId}.events.${eventName}`;
-
-                this.#eventMap.add(this.#getEventMapId(endpoint.number, clusterId, eventId));
-                await this.adapter.extendObjectAsync(eventBaseId, {
-                    type: 'state',
-                    common: {
-                        name: eventName,
-                        role: 'state',
-                        type: 'object',
-                        read: true,
-                        write: false,
-                    },
-                    native: {},
-                });
-                addedEvents++;
-            }
-            if (addedEvents > 0) {
-                await this.adapter.setObjectNotExists(`${clusterBaseId}.events`, {
-                    type: 'folder',
-                    common: {
-                        name: 'Events',
-                    },
-                    native: {},
-                });
-            }
-
-            let addedCommands = 0;
-            const acceptedCommandList: CommandId[] = clusterState.acceptedCommandList ?? [];
-            for (const commandId of acceptedCommandList) {
-                const commandModel = clusterModel?.commands(commandId);
-                const requestModel = BehaviorType.schema.commands(commandId);
-                if (!commandModel || !requestModel) {
-                    continue;
-                }
-                const commandName = camelize(commandModel.name);
-                const commandBaseId = `${clusterBaseId}.commands.${commandName}`;
-
-                const hasArguments = commandHasFields(commandModel);
-
-                await this.adapter.extendObjectAsync(commandBaseId, {
-                    type: 'state',
-                    common: {
-                        name: commandName,
-                        role: hasArguments ? 'json' : 'button',
-                        type: hasArguments ? 'string' : 'boolean',
-                        desc: hasArguments ? describeRawStateInput(requestModel) : undefined,
-                        read: false,
-                        write: true,
-                    },
-                    native: {},
-                });
-
-                const handler: SubscribeCallback = async state => {
-                    // Only controls are processed
-                    if (!state || state.ack) {
-                        return;
-                    }
-
-                    let request: unknown;
-                    if (hasArguments) {
-                        const converted = rawStateToMatterValue(BehaviorType.supervisor, requestModel, state.val);
-                        if (!converted.ok) {
-                            this.adapter.log.warn(
-                                `Node ${this.logLabel}: Not invoking ${commandBaseId}: expected ${converted.expected}, ${converted.reason}`,
-                            );
-                            return;
-                        }
-                        request = converted.value;
-                    }
-
-                    try {
-                        // matter.js sends a timed request by itself for a command the model marks as timed
-                        await endpoint.commandsOf(behaviorId)[commandName](request);
-                    } catch (error) {
-                        this.adapter.log.warn(`Node ${this.logLabel}: Error invoking ${commandBaseId}: ${error}`);
-                    }
-                };
-                this.#subscriptions.set(commandBaseId, handler);
-                await SubscribeManager.subscribe(`${this.adapter.namespace}.${commandBaseId}`, handler);
-                addedCommands++;
-            }
-            if (addedCommands > 0) {
-                await this.adapter.setObjectNotExists(`${clusterBaseId}.commands`, {
-                    type: 'folder',
-                    common: {
-                        name: 'Commands',
-                    },
-                    native: {},
-                });
-            }
-        }
     }
 
     /**
@@ -1742,16 +1298,7 @@ export class GeneralMatterNode {
             }
         }
 
-        const targetType = this.#attributeTypeMap.get(this.#getAttributeMapId(endpointId, clusterId, attributeId));
-        const endpointBaseId = this.#endpointMap.get(endpointId)?.baseId;
-        if (targetType === undefined || endpointBaseId === undefined) {
-            return;
-        }
-        await this.adapter.setState(
-            `${endpointBaseId}.${toHex(clusterId)}.attributes.${this.#getAttributeStateLeafId(clusterId, attributeId)}`,
-            this.#formatAttributeServerValue(endpointId, value, targetType),
-            true,
-        );
+        await this.#rawStates.applyChangedAttribute(endpointId, clusterId, attributeId, value);
     }
 
     async handleTriggeredEvent(change: ChangeNotificationService.EventOccurrence): Promise<void> {
@@ -1779,18 +1326,7 @@ export class GeneralMatterNode {
             }
         }
 
-        if (!this.#eventMap.has(this.#getEventMapId(endpointId, clusterId, eventId))) {
-            return;
-        }
-        const endpointBaseId = this.#endpointMap.get(endpointId)?.baseId;
-        if (endpointBaseId === undefined) {
-            return;
-        }
-        await this.adapter.setState(
-            `${endpointBaseId}.${toHex(clusterId)}.events.${eventName}`,
-            Diagnostic.json(events),
-            true,
-        );
+        await this.#rawStates.applyTriggeredEvent(endpointId, clusterId, eventId, eventName, events);
     }
 
     handleStateChange(state: NodeConnectionState, nodeDetails?: { operationalAddress?: string }): void {
@@ -1838,32 +1374,6 @@ export class GeneralMatterNode {
                 this.adapter.log.info(`Node "${this.logLabel}" offline, waiting for device discovery`);
                 break;
         }
-    }
-
-    #formatAttributeServerValue(_endpointId: number, attributeValue: any, targetType: ioBroker.CommonType): string {
-        let value: any;
-        if (attributeValue === null || attributeValue === undefined) {
-            value = null;
-        } else if (targetType === 'object') {
-            value = asJson(attributeValue);
-        } else if (targetType === 'number') {
-            if (typeof attributeValue === 'number') {
-                value = attributeValue;
-            } else {
-                value = 'NaN';
-            }
-        } else if (targetType === 'boolean') {
-            value = !!attributeValue;
-        } else if (targetType === 'string') {
-            value = attributeValue.toString();
-        } else {
-            if (typeof attributeValue === 'object') {
-                value = asJson(attributeValue);
-            } else {
-                value = attributeValue;
-            }
-        }
-        return value;
     }
 
     /**

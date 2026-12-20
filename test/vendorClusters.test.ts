@@ -5,6 +5,8 @@ import {
     type ClientNode,
     ClusterId,
     ControllerBehavior,
+    EndpointInitializer,
+    ClientEndpointInitializer,
     EndpointNumber,
     MockStorageService,
     NodeId,
@@ -145,7 +147,7 @@ function seedEvePlug(store: Store, fabricIndex: number, int64?: Int64Attributes)
         [0x0011]: new Uint8Array([0x0f, 0x00]), // LedGridEnableMask, octstr
         [0x0019]: { eavesWhiteLightCount: 2, eavesBlueLightCount: null }, // InstallationConfiguration, struct
         '65528': [0x0b],
-        '65529': [0x0a], // PreviewEffect
+        '65529': [0x0a, 0x0a], // PreviewEffect, listed twice as a peer may do
         '65531': [0x0011, 0x0019, 65528, 65529, 65531, 65532, 65533],
         '65532': {},
         '65533': 1,
@@ -378,6 +380,9 @@ describe('Custom cluster definitions (controller: vendor clusters to ioBroker st
             } finally {
                 await node.destroy();
             }
+            expect(SubscribeManager.subscribes.has(`${adapter.namespace}.${aqara}.commands.previewEffect`)).to.equal(
+                false,
+            );
         });
     }).timeout(20000);
 });
@@ -572,6 +577,53 @@ describe('64-bit raw attribute states (controller)', () => {
                     expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('mixed');
                     expect(adapter.states.get(breadcrumbId)?.val).to.equal('18446744073709551615');
                     expect(adapter.typeMismatches).to.deep.equal([]);
+                } finally {
+                    await node.destroy();
+                }
+            },
+            { breadcrumb: 5, activePower: 0 },
+        );
+    }).timeout(20000);
+
+    it('shows the value a report changed in the peer state while the state object is created', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                const initializer = peer.env.get(EndpointInitializer);
+                if (!(initializer instanceof ClientEndpointInitializer)) {
+                    throw new Error('the peer has no client endpoint initializer');
+                }
+                const extendObjectAsync = adapter.extendObjectAsync.bind(adapter);
+                let reported = false;
+                adapter.extendObjectAsync = async (id, obj) => {
+                    if (id === breadcrumbId && !reported && !adapter.objects.has(id)) {
+                        reported = true;
+                        // The path a report from the peer takes into the client cache
+                        await initializer.structure.applyWireChanges([
+                            {
+                                kind: 'update',
+                                node: peer.id,
+                                endpoint: 0,
+                                version: 7,
+                                behavior: commissioningBehavior(peer).id,
+                                changes: { breadcrumb: 42 },
+                            },
+                        ]);
+                        await node.handleChangedAttributes(peer.endpoints.for(0), commissioningBehavior(peer), [
+                            'breadcrumb',
+                        ]);
+                    }
+                    await extendObjectAsync(id, obj);
+                };
+                try {
+                    await node.applyConfiguration(configuration, true);
+                    expect(reported, 'the report came in before the object existed').to.equal(true);
+                    const commissioning: Record<string, unknown> = peer.endpoints
+                        .for(0)
+                        .stateOf(commissioningBehavior(peer));
+                    expect(commissioning.breadcrumb, 'the peer state holds the report').to.equal(42);
+                    expect(adapter.writesWithoutObject).to.deep.equal([]);
+                    expect(adapter.states.get(breadcrumbId)?.val).to.equal(42);
                 } finally {
                     await node.destroy();
                 }

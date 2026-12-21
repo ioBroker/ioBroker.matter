@@ -95,7 +95,7 @@ New Matter devices are paired over Bluetooth. The controller needs a Bluetooth r
 | BLE proxy (WebSocket)          | A program on another computer that connects to the WebSocket `/ble` of this adapter                              |
 
 ### ble-gateway adapter
-The adapters talk over the ioBroker message bus, so no port is opened. The ble-gateway adapter must know the command `gattWriteAndSubscribe`; the log says so if it is too old. For the app, allow the tablet to connect devices with the state `ble-gateway.0.radios.<id>.allowGatt`. The app must support the operation `writeAndSubscribe`; tablets with an older app are passed over.
+The adapters talk over the ioBroker message bus, so no port is opened. The ble-gateway adapter must know the command `gattWriteAndSubscribe`; the log says so if it is too old. For the app, allow the tablet to connect devices with the state `ble-gateway.0.radios.<id>.allowGatt`. The app must support the operation `writeAndSubscribe`; tablets with an older app are passed over. If the host of ble-gateway has no Bluetooth adapter, set its controller to **None**, otherwise the scan fails.
 
 ### BLE proxy (WebSocket)
 The protocol is the one of [matterjs-server](https://github.com/matter-js/matterjs-server/blob/main/docs/ble-proxy-protocol.md), so its proxies work here too. [examples/noble-ble-proxy](examples/noble-ble-proxy) is a small proxy with [noble](https://github.com/stoprocent/noble) for a computer with a Bluetooth adapter, for example a Raspberry Pi, and a template for your own.

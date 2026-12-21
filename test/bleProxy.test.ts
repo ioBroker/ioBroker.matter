@@ -12,6 +12,7 @@ import type { BleProxyLink } from '../src/matter/ble-proxy/BleProxyLink';
 import { BleProxyServer } from '../src/matter/ble-proxy/BleProxyServer';
 import { BinaryFrameOpcode } from '../src/matter/ble-proxy/BleProxyProtocol';
 import { ProxyBle } from '../src/matter/ble-proxy/ProxyBle';
+import { ProxyBleClient } from '../src/matter/ble-proxy/ProxyBleClient';
 import type { ProxyBleChannel } from '../src/matter/ble-proxy/ProxyBleChannel';
 import { RemoteBle } from '../src/matter/ble-proxy/RemoteBle';
 import { FakeBleGateway } from './helpers/fakeBleGateway';
@@ -211,6 +212,32 @@ describe('BLE through the ble-gateway adapter', function () {
         await exchangeMessages(ble, peripheral);
     });
 
+    // matter.js gives up on a start that takes too long and stops the scan, while that start still runs
+    it('scans again after a start that failed too late', async () => {
+        await backend.start();
+        const client = new ProxyBleClient(hub);
+        const scans = (): number => gateway.commands.filter(command => command === 'subscribe').length;
+        gateway.refuseScan = true;
+        gateway.latencyMs = SLOW_MS;
+        const late = client.startScanning();
+        await until(() => scans() === 1, 'the gateway is asked to scan');
+        await Promise.all([client.stopScanning(), late]);
+        gateway.refuseScan = false;
+        await client.startScanning();
+        expect(scans()).to.equal(2);
+        client.close();
+    });
+
+    it('does not start a scan that was stopped while no gateway was there', async () => {
+        const client = new ProxyBleClient(hub);
+        const waiting = client.startScanning();
+        await client.stopScanning();
+        await backend.start();
+        await waiting;
+        expect(gateway.commands).to.deep.equal(['getStatus']);
+        client.close();
+    });
+
     it('signs off without timers when the adapter stops', async () => {
         await backend.start();
         gateway.stopping = true;
@@ -224,7 +251,8 @@ describe('BLE through the ble-gateway adapter', function () {
     it('takes messages only from the configured instance', async () => {
         await backend.start();
         const message = { subscriptionId: 'matter-commissioning' };
-        const packet = (from: string): ioBroker.Message => ({ command: 'blePacket', message, from }) as ioBroker.Message;
+        const packet = (from: string): ioBroker.Message =>
+            ({ command: 'blePacket', message, from }) as ioBroker.Message;
         expect(backend.handleMessage(packet('system.adapter.javascript.0'))).to.equal(false);
         expect(backend.handleMessage(packet('system.adapter.ble-gateway.0'))).to.equal(true);
     });

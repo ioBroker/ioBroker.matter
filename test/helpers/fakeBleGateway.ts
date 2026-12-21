@@ -20,6 +20,8 @@ export class FakeBleGateway {
     latencyMs = 5;
     /** The matter adapter is in "unload", where js-controller sets no timers any more. */
     stopping = false;
+    /** Makes the gateway refuse a scan, as it does without a usable Bluetooth controller. */
+    refuseScan = false;
     readonly commands = new Array<string>();
     readonly logs = { info: new Array<string>(), warn: new Array<string>(), error: new Array<string>() };
     lastConnect?: Payload;
@@ -50,7 +52,8 @@ export class FakeBleGateway {
             warn: message => this.logs.warn.push(message),
             error: message => this.logs.error.push(message),
         },
-        sendTo: (instance, command, message, callback) => this.#receive(instance, command, message as Payload, callback),
+        sendTo: (instance, command, message, callback) =>
+            this.#receive(instance, command, message as Payload, callback),
         subscribeForeignStatesAsync: () => Promise.resolve(),
         unsubscribeForeignStatesAsync: () => Promise.resolve(),
         getForeignStateAsync: id => Promise.resolve(id === ALIVE ? { val: this.alive } : null),
@@ -108,6 +111,9 @@ export class FakeBleGateway {
             case 'getStatus':
                 return { features: this.features };
             case 'subscribe':
+                if (this.refuseScan) {
+                    throw new Error('Bluetooth adapter not powered on');
+                }
                 this.lastSubscribe = message;
                 this.advertise();
                 return {};

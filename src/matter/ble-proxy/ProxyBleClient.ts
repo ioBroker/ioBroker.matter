@@ -44,6 +44,8 @@ export class ProxyBleClient implements BleScannerClient {
     readonly #handler: BleProxyHub;
     #deviceDiscoveredCallback: ((peripheral: ProxyPeripheral, matterServiceData: Uint8Array) => void) | undefined;
     #isScanning = false;
+    /** Changes with every start and stop, so a start that is still waiting sees that it is no longer wanted. */
+    #scanAttempt = 0;
 
     readonly #deviceDiscoveredObserver = (data: DeviceDiscoveredData, _connection: BleProxyLink) => {
         this.#handleDeviceDiscovered(data);
@@ -72,6 +74,7 @@ export class ProxyBleClient implements BleScannerClient {
         if (this.#isScanning) {
             return;
         }
+        const attempt = ++this.#scanAttempt;
 
         if (!this.#handler.connected) {
             logger.info(`BLE proxy not connected, waiting up to ${SCAN_CONNECT_WAIT}ms for client`);
@@ -89,11 +92,20 @@ export class ProxyBleClient implements BleScannerClient {
             }
         }
 
+        // matter.js gives up on a start that takes longer than it allows and stops the scan. Going on here would
+        // leave a scan running that nobody ends.
+        if (attempt !== this.#scanAttempt) {
+            logger.debug("BLE scan is no longer wanted");
+            return;
+        }
+
         logger.debug("Start BLE scanning via proxy ...");
+        // Set before the command and not after it: a stop or a refusal (see scanStopped) that comes in the
+        // meantime clears it, and setting it again then would block every later start.
+        this.#isScanning = true;
         // Matter discovery only needs one event per state change; opt out of the spec's
         // default true so a 10 Hz peripheral advertise doesn't flood the WebSocket.
         await this.#handler.startScan({ service_uuids: ["fff6"], allow_duplicates: false });
-        this.#isScanning = true;
     }
 
     async stopScanning(): Promise<void> {
@@ -101,12 +113,14 @@ export class ProxyBleClient implements BleScannerClient {
         // #isScanning while the hub still intends to scan, and skipping stopScan here would let
         // a reconnecting client auto-resume a scan the caller already ended.
         this.#isScanning = false;
+        this.#scanAttempt++;
         logger.debug("Stop BLE scanning via proxy ...");
         await this.#handler.stopScan();
     }
 
     close(): void {
         this.#isScanning = false;
+        this.#scanAttempt++;
         this.#handler.deviceDiscovered.off(this.#deviceDiscoveredObserver);
         this.#handler.scanStopped.off(this.#scanStoppedObserver);
     }

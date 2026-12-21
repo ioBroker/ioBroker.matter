@@ -33,6 +33,7 @@ import type { CommissionableDevice, GUIMessage, IcdMode, MatterConfig } from '..
 import { clone } from '../Utils';
 import QrCodeDialog from '../components/QrCodeDialog';
 import DiscoveredDevicesDialog from '../components/DiscoveredDevicesDialog';
+import BleSourceEditor from '../components/BleSourceEditor';
 import CredentialsEditor from '../components/CredentialsEditor';
 import {
     NetworkGraphDialog,
@@ -398,16 +399,13 @@ class Controller extends Component<ComponentProps, ComponentState> {
                     </InfoBox>
 
                     <Typography sx={styles.header}>{I18n.t('Bluetooth configuration')}</Typography>
-                    <TextField
-                        fullWidth
-                        variant="standard"
-                        sx={styles.inputField}
-                        type="number"
-                        label={I18n.t('Bluetooth HCI ID')}
-                        value={this.props.matter.controller.hciId || ''}
-                        onChange={e => {
+                    <BleSourceEditor
+                        config={this.props.matter.controller}
+                        socket={this.props.socket}
+                        style={styles.inputField}
+                        onChange={controller => {
                             const matter = clone(this.props.matter);
-                            matter.controller.hciId = e.target.value;
+                            matter.controller = controller;
                             this.props.updateConfig(matter);
                         }}
                     />

@@ -344,6 +344,11 @@ export class MatterAdapter extends Adapter {
             return;
         }
 
+        // Before the log below: a BLE scan delivers many packets
+        if (this.#controller?.handleBleMessage(obj)) {
+            return;
+        }
+
         this.log.debug(`Handle message ${obj.command} ${obj.command !== 'getLicense' ? JSON.stringify(obj) : ''}`);
 
         // A live view sends its ICE candidates while its start is still running, so these skip the action queue
@@ -938,6 +943,7 @@ export class MatterAdapter extends Adapter {
     }
 
     #onStateChange(id: string, state: ioBroker.State | null | undefined): void {
+        this.#controller?.handleBleStateChange(id, state);
         SubscribeManager.observer(id, state).catch(e =>
             this.log.error(`Error while observing state ${id}: ${e.stack}`),
         );

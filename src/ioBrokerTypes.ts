@@ -59,10 +59,20 @@ export interface ThreadCredentialEntry {
     operationalDataset: string;
 }
 
+export type BleSource = 'local' | 'gateway' | 'proxy';
+
 export interface MatterControllerConfig {
     enabled?: boolean;
     ble?: boolean;
     hciId?: string;
+    /** Where the Bluetooth radio is: on this host (default), at the ble-gateway adapter or at a BLE proxy. */
+    bleSource?: BleSource;
+    /** Instance of the ble-gateway adapter, default "ble-gateway.0". */
+    bleGateway?: string;
+    /** Port of the WebSocket for BLE proxies, default 5580. */
+    bleProxyPort?: number;
+    /** Address the WebSocket for BLE proxies listens on, default 127.0.0.1. */
+    bleProxyHost?: string;
     wifiSSID?: string;
     wifiPassword?: string;
     threadNetworkName?: string;

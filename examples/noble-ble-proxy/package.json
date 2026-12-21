@@ -1,0 +1,16 @@
+{
+    "name": "noble-ble-proxy-example",
+    "private": true,
+    "description": "BLE proxy for the ioBroker matter adapter with noble",
+    "type": "module",
+    "scripts": {
+        "start": "node noble-ble-proxy.mjs"
+    },
+    "engines": {
+        "node": ">=22"
+    },
+    "dependencies": {
+        "@stoprocent/noble": "^2.8.0",
+        "ws": "^8.23.4"
+    }
+}

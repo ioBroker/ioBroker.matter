@@ -539,6 +539,10 @@ class ConfigHandler {
         controller.native.enabled = config.controller.enabled;
         controller.native.ble = config.controller.ble;
         controller.native.hciId = config.controller.hciId;
+        controller.native.bleSource = config.controller.bleSource;
+        controller.native.bleGateway = config.controller.bleGateway;
+        controller.native.bleProxyPort = config.controller.bleProxyPort;
+        controller.native.bleProxyHost = config.controller.bleProxyHost;
         controller.native.threadNetworkName = config.controller.threadNetworkName;
         controller.native.wifiPassword = config.controller.wifiPassword;
         controller.native.threadOperationalDataSet = config.controller.threadOperationalDataSet;
@@ -549,6 +553,10 @@ class ConfigHandler {
         this.config.controller.enabled = config.controller.enabled;
         this.config.controller.ble = config.controller.ble;
         this.config.controller.hciId = config.controller.hciId;
+        this.config.controller.bleSource = config.controller.bleSource;
+        this.config.controller.bleGateway = config.controller.bleGateway;
+        this.config.controller.bleProxyPort = config.controller.bleProxyPort;
+        this.config.controller.bleProxyHost = config.controller.bleProxyHost;
         this.config.controller.threadNetworkName = config.controller.threadNetworkName;
         this.config.controller.wifiPassword = config.controller.wifiPassword;
         this.config.controller.threadOperationalDataSet = config.controller.threadOperationalDataSet;

@@ -1,28 +1,19 @@
 import ChannelDetector from '@iobroker/type-detector';
 import {
-    FanControl as MatterFanControl,
     OnOff as MatterOnOff,
     RelativeHumidityMeasurement,
     TemperatureMeasurement,
     Thermostat as MatterThermostat,
 } from '@matter/main/clusters';
-import { FanControlClient, OnOffClient, ThermostatClient } from '@matter/main/behaviors';
+import { OnOffClient, ThermostatClient } from '@matter/main/behaviors';
 import type { Endpoint, ClientNode } from '@matter/main';
 import { PropertyType } from '../../lib/devices/DeviceStateObject';
 import type { DetectedDevice, DeviceOptions } from '../../lib/devices/GenericDevice';
-import {
-    AirCondition,
-    AirConditionerMode,
-    AirConditionerModeNumbers,
-    AirConditionerSpeed,
-    AirConditionerSpeedNumbers,
-    AirConditionerSwing,
-    AirConditionerSwingNumbers,
-} from '../../lib/devices/AirCondition';
+import { AirCondition, AirConditionerMode, AirConditionerModeNumbers } from '../../lib/devices/AirCondition';
 import { GenericElectricityDataDeviceToIoBroker } from './GenericElectricityDataDeviceToIoBroker';
 import type { MatterAdapter } from '../../main';
 import { MatterConverters } from '../ConversionUtils';
-import { mapFanModeToSpeed, mapSpeedToFanMode, rockSettingForSwing, swingOfRock } from '../FanControlUtils';
+import { enableFanControlStates } from './FanControlStates';
 
 export class AirConditionerToIoBroker extends GenericElectricityDataDeviceToIoBroker {
     readonly #ioBrokerDevice: AirCondition;
@@ -233,42 +224,11 @@ export class AirConditionerToIoBroker extends GenericElectricityDataDeviceToIoBr
             convertValue: value => (value === null ? undefined : MatterConverters.fromMatterHundredths(value)),
         });
 
-        this.enableDeviceTypeStateForAttribute(PropertyType.Speed, {
-            endpointId: this.appEndpoint.number,
-            clusterId: MatterFanControl.id,
-            attributeName: 'fanMode',
-            modes: {
-                [AirConditionerSpeedNumbers.AUTO]: AirConditionerSpeed.Auto,
-                [AirConditionerSpeedNumbers.LOW]: AirConditionerSpeed.Low,
-                [AirConditionerSpeedNumbers.MEDIUM]: AirConditionerSpeed.Medium,
-                [AirConditionerSpeedNumbers.HIGH]: AirConditionerSpeed.High,
-            },
-            convertValue: (value: MatterFanControl.FanMode) => mapFanModeToSpeed(value),
-            changeHandler: async value => {
-                const fanMode = mapSpeedToFanMode(value);
-                if (fanMode === undefined) {
-                    return;
-                }
-                await this.appEndpoint.setStateOf(FanControlClient, { fanMode });
-            },
-        });
-
-        this.enableDeviceTypeStateForAttribute(PropertyType.Swing, {
-            endpointId: this.appEndpoint.number,
-            clusterId: MatterFanControl.id,
-            attributeName: 'rockSetting',
-            modes: {
-                [AirConditionerSwingNumbers.HORIZONTAL]: AirConditionerSwing.Horizontal,
-                [AirConditionerSwingNumbers.VERTICAL]: AirConditionerSwing.Vertical,
-                [AirConditionerSwingNumbers.STATIONARY]: AirConditionerSwing.Stationary,
-            },
-            convertValue: (value: MatterFanControl.Rock) => swingOfRock(value),
-            changeHandler: async value => {
-                const rockSupport = this.appEndpoint.maybeStateOf(FanControlClient)?.rockSupport;
-                const rockSetting = rockSettingForSwing(value, rockSupport);
-                await this.appEndpoint.setStateOf(FanControlClient, { rockSetting });
-            },
-        });
+        enableFanControlStates(
+            this.appEndpoint,
+            (type, source) => this.enableDeviceTypeStateForAttribute(type, source),
+            message => this.#ioBrokerDevice.adapter.log.debug(`${this.baseId}: ${message}`),
+        );
 
         return super.enableDeviceTypeStates();
     }

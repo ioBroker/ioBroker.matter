@@ -1,11 +1,17 @@
-import { Bytes, Environment, Seconds, type ServerNode } from '@matter/main';
-import { Ble } from '@matter/main/protocol';
+import { Bytes, Environment, LogDestination, Logger, LogLevel, Seconds, type ServerNode } from '@matter/main';
+import { Ble, BleError } from '@matter/main/protocol';
 import { expect } from 'chai';
 import { EventEmitter } from 'node:events';
 import { connect } from 'node:net';
 import { WebSocket } from 'ws';
 import { controllerBleAvailable, createControllerServerNode } from '../src/matter/controllerServerNode';
-import { bleSettingsChanged, bleSettingsOf } from '../src/matter/ble-proxy/bleSettings';
+import {
+    bleProxyPortWarning,
+    bleSettingsChanged,
+    bleSettingsOf,
+    bleSourceText,
+    localBleOutdated,
+} from '../src/matter/ble-proxy/bleSettings';
 import { BleGatewayBackend } from '../src/matter/ble-proxy/BleGatewayBackend';
 import { BleProxyHub } from '../src/matter/ble-proxy/BleProxyHub';
 import type { BleProxyLink } from '../src/matter/ble-proxy/BleProxyLink';
@@ -44,6 +50,17 @@ async function failure(promise: Promise<unknown>): Promise<string> {
         return (error as Error).message;
     }
     throw new Error('should have failed');
+}
+
+/** Collects what matter.js logs, debug included, until `stop` is called. */
+function captureLogs(): { lines: { level: LogLevel; text: string }[]; stop: () => void } {
+    const lines = new Array<{ level: LogLevel; text: string }>();
+    Logger.destinations.test = LogDestination({
+        name: 'test',
+        level: LogLevel.DEBUG,
+        write: (text, message) => lines.push({ level: message.level, text }),
+    });
+    return { lines, stop: () => delete Logger.destinations.test };
 }
 
 /** Finds the device through the scanner of matter.js and opens a BLE channel to it, as a commissioning does. */
@@ -120,6 +137,36 @@ describe('BLE settings', () => {
         expect(bleSettingsChanged({}, { ble: true })).to.equal(true);
         expect(bleSettingsChanged({ ble: true, hciId: '0' }, { ble: true, hciId: '1' })).to.equal(true);
         expect(bleSettingsChanged({ ble: true }, { ble: true, bleSource: 'gateway' })).to.equal(true);
+        expect(bleSettingsChanged({ ble: false }, { ble: false, bleSource: 'proxy', bleProxyPort: 1234 })).to.equal(
+            false,
+        );
+    });
+
+    it('restarts for other Bluetooth settings only while the Bluetooth adapter of this host is installed', () => {
+        const last = { ble: true, hciId: '0' };
+        expect(localBleOutdated(undefined, true, { ble: true, hciId: '1' })).to.equal(false);
+        expect(localBleOutdated(last, false, { ble: true, hciId: '1' })).to.equal(false);
+        expect(localBleOutdated(last, true, { ble: true, hciId: '0' })).to.equal(false);
+        expect(localBleOutdated(last, true, { ble: true, hciId: '1' })).to.equal(true);
+    });
+
+    it('warns only about a proxy port that is not used', () => {
+        expect(bleProxyPortWarning({ bleSource: 'proxy' })).to.equal(undefined);
+        expect(bleProxyPortWarning({ bleSource: 'proxy', bleProxyPort: 5581 })).to.equal(undefined);
+        expect(bleProxyPortWarning({ bleSource: 'local', bleProxyPort: 70000 })).to.equal(undefined);
+        expect(bleProxyPortWarning({ bleSource: 'proxy', bleProxyPort: 70000 })).to.equal(
+            'The port 70000 for BLE proxies is not a number from 1 to 65535. Port 5580 is used.',
+        );
+    });
+
+    it('names the Bluetooth source in the log', () => {
+        expect(bleSourceText(bleSettingsOf({}))).to.equal('the Bluetooth adapter of this host');
+        expect(bleSourceText(bleSettingsOf({ bleSource: 'gateway' }))).to.equal(
+            'the ble-gateway adapter instance ble-gateway.0',
+        );
+        expect(bleSourceText(bleSettingsOf({ bleSource: 'proxy', bleProxyPort: 1234 }))).to.equal(
+            'BLE proxies on ws://127.0.0.1:1234/ble',
+        );
     });
 });
 
@@ -248,6 +295,88 @@ describe('BLE through the ble-gateway adapter', function () {
         expect(gateway.logs.warn).to.deep.equal([]);
     });
 
+    it('warns once per start about a gateway that does not answer, and says when it works', async () => {
+        gateway.timeScale = 0.01;
+        gateway.answerStatus = false;
+        await backend.start();
+        await until(() => gateway.commands.filter(command => command === 'getStatus').length >= 3, 'asked again');
+        const unanswered = (): string[] => gateway.logs.warn.filter(message => message.includes('can not be used'));
+        expect(unanswered()).to.have.length(1);
+        gateway.setAlive(false);
+        gateway.setAlive(true);
+        const before = gateway.commands.length;
+        await until(
+            () => gateway.commands.slice(before).filter(command => command === 'getStatus').length >= 2,
+            'asked again after the restart',
+        );
+        expect(unanswered()).to.have.length(2);
+        gateway.answerStatus = true;
+        await until(() => hub.connected, 'the gateway is used');
+        expect(gateway.logs.info).to.include('BLE commissioning uses ble-gateway.0');
+        expect(unanswered()).to.have.length(2);
+    });
+
+    it('fails a waiting connect at once when the gateway stops', async () => {
+        let link: BleProxyLink | undefined;
+        hub.add = added => (link = added);
+        await backend.start();
+        gateway.holdConnect = true;
+        const connecting = failure(link!.sendCommand('connect', { address: ADDRESS }));
+        await until(() => gateway.commands.includes('gattConnect'), 'the gateway is asked to connect');
+        gateway.setAlive(false);
+        expect(await connecting).to.contain('ended before it answered');
+    });
+
+    it('ends a scan whose subscription the gateway registered after the unsubscribe', async () => {
+        await backend.start();
+        const client = new ProxyBleClient(hub);
+        gateway.subscribeDelayMs = 100;
+        gateway.advertiseOnSubscribe = false;
+        const scanning = client.startScanning();
+        await until(() => gateway.commands.includes('subscribe'), 'the gateway is asked to scan');
+        await client.stopScanning();
+        await scanning;
+        await until(() => gateway.subscriptions.size === 0, 'the subscription is removed');
+        client.close();
+    });
+
+    it('asks the gateway once to drop a subscription it still sends packets for', async () => {
+        await backend.start();
+        const client = new ProxyBleClient(hub);
+        await client.startScanning();
+        await client.stopScanning();
+        const unsubscribes = (): number => gateway.commands.filter(command => command === 'unsubscribe').length;
+        const before = unsubscribes();
+        gateway.advertise();
+        gateway.advertise();
+        await until(() => unsubscribes() === before + 1, 'the gateway is asked to unsubscribe');
+        await sleep(50);
+        expect(unsubscribes()).to.equal(before + 1);
+        client.close();
+    });
+
+    it('ignores invalid messages of the gateway', async () => {
+        let link: BleProxyLink | undefined;
+        hub.add = added => (link = added);
+        await backend.start();
+        await link!.sendCommand('connect', { address: ADDRESS });
+        const from = 'system.adapter.ble-gateway.0';
+        const messages = [
+            { command: 'blePacket', message: null },
+            {
+                command: 'blePacket',
+                message: { subscriptionId: 'matter-commissioning', address: ADDRESS, serviceData: [{ uuid: 'fff6' }] },
+            },
+            { command: 'gattNotify', message: { connectionId: 'gatt1', characteristic: C2, data: 5 } },
+            { command: 'gattNotify', message: null },
+            { command: 'gattDisconnected', message: { connectionId: 5 } },
+        ];
+        for (const message of messages) {
+            expect(backend.handleMessage({ ...message, from } as ioBroker.Message)).to.equal(true);
+        }
+        expect(gateway.logs.warn).to.deep.equal([]);
+    });
+
     it('takes messages only from the configured instance', async () => {
         await backend.start();
         const message = { subscriptionId: 'matter-commissioning' };
@@ -369,6 +498,163 @@ describe('BLE through the WebSocket /ble and the noble example', function () {
         await until(() => peripheral.state === 'disconnected', 'the device is disconnected');
     });
 
+    /** A proxy client that sends what the test wants. */
+    async function rawClient(): Promise<WebSocket> {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ble`);
+        await new Promise((resolve, reject) => ws.on('open', resolve).on('error', reject));
+        return ws;
+    }
+
+    async function hello(): Promise<{ ws: WebSocket; link: BleProxyLink }> {
+        let link: BleProxyLink | undefined;
+        const add = hub.add.bind(hub);
+        hub.add = added => {
+            link = added;
+            add(added);
+        };
+        const ws = await rawClient();
+        ws.send(JSON.stringify({ type: 'hello', version: 1 }));
+        await until(() => link !== undefined, 'the handshake is complete');
+        return { ws, link: link! };
+    }
+
+    const discovered = (data: unknown): string => JSON.stringify({ event: 'device_discovered', data });
+
+    for (const frame of ['null', '5', '"x"', '{"version":1}']) {
+        it(`closes a connection whose handshake is ${frame}`, async () => {
+            const ws = await rawClient();
+            const closed = new Promise<number>(resolve => ws.on('close', resolve));
+            ws.send(frame);
+            expect(await closed).to.equal(4002);
+        });
+    }
+
+    for (const frame of ['{"type":"hello"}', '{"type":"hello","version":"x"}', '{"type":"hello","version":2}']) {
+        it(`answers the hello ${frame} with unsupported_version`, async () => {
+            const ws = await rawClient();
+            const answers = new Array<unknown>();
+            ws.on('message', data => answers.push(JSON.parse(String(data))));
+            const closed = new Promise<number>(resolve => ws.on('close', resolve));
+            ws.send(frame);
+            expect(await closed).to.equal(4003);
+            expect(answers).to.have.length(1);
+            expect(answers[0]).to.include({ type: 'hello_response', error: 'unsupported_version' });
+        });
+    }
+
+    it('finds a device that advertises without a name', async () => {
+        const { ws } = await hello();
+        const client = new ProxyBleClient(hub);
+        const found = new Array<string>();
+        client.setDiscoveryCallback(peripheral => found.push(peripheral.address));
+        ws.send(
+            discovered({
+                address: 'aa',
+                name: null,
+                rssi: null,
+                connectable: true,
+                service_data: { fff6: Buffer.alloc(8).toString('base64') },
+                manufacturer_data: { 65521: 5 },
+                service_uuids: null,
+            }),
+        );
+        await until(() => found.length === 1, 'the device is found');
+        expect(found).to.deep.equal(['aa']);
+        client.close();
+        ws.close();
+    });
+
+    it('takes a result of null as a success', async () => {
+        const { ws, link } = await hello();
+        ws.on('message', data => {
+            const { id } = JSON.parse(String(data));
+            ws.send(JSON.stringify({ id, success: true, result: null }));
+        });
+        expect(await link.sendCommand('stop_scan')).to.equal(undefined);
+        ws.close();
+    });
+
+    it('ignores unknown events without a warning', async () => {
+        const { ws } = await hello();
+        const events = new Array<string>();
+        hub.deviceDiscovered.on(data => {
+            events.push(data.address);
+        });
+        const logs = captureLogs();
+        try {
+            ws.send(JSON.stringify({ event: 'battery_level', data: { level: 5 } }));
+            ws.send(discovered({ address: 'bb', connectable: true }));
+            await until(() => events.length === 1, 'the valid event arrives');
+        } finally {
+            logs.stop();
+        }
+        const unknown = logs.lines.filter(line => line.text.includes('battery_level'));
+        expect(unknown.map(line => line.level)).to.deep.equal([LogLevel.DEBUG]);
+        ws.close();
+    });
+
+    it('warns about the first invalid device_discovered of a proxy, and logs the others as debug', async () => {
+        const { ws } = await hello();
+        const events = new Array<string>();
+        hub.deviceDiscovered.on(data => {
+            events.push(data.address);
+        });
+        const logs = captureLogs();
+        try {
+            ws.send(discovered({ address: 5, connectable: true }));
+            ws.send(discovered({ address: 6, connectable: true }));
+            ws.send(discovered({ address: 'bb', connectable: true }));
+            await until(() => events.length === 1, 'the valid event arrives');
+        } finally {
+            logs.stop();
+        }
+        const invalid = logs.lines.filter(line => line.text.includes('Ignored an invalid device_discovered'));
+        expect(invalid.map(line => line.level)).to.deep.equal([LogLevel.WARN, LogLevel.DEBUG]);
+        ws.close();
+    });
+
+    it('drops invalid messages and stays usable', async () => {
+        const { ws, link } = await hello();
+        const client = new ProxyBleClient(hub);
+        const events = new Array<string>();
+        hub.deviceDiscovered.on(data => {
+            events.push(data.address);
+        });
+        for (const frame of [
+            '5',
+            '"x"',
+            'null',
+            '[]',
+            '{"id":"1","success":true}',
+            discovered(null),
+            discovered({ address: 5, connectable: true }),
+            discovered({ address: 'aa', connectable: true, service_data: { fff6: 5 } }),
+            discovered({ address: 'cc', connectable: 'yes' }),
+            discovered({ address: 'bb', connectable: true }),
+        ]) {
+            ws.send(frame);
+        }
+        await until(() => events.length === 1, 'the valid event arrives');
+        expect(events).to.deep.equal(['bb']);
+        expect(link.connected).to.equal(true);
+        client.close();
+        ws.close();
+    });
+
+    it('survives an event observer that throws', async () => {
+        const { ws, link } = await hello();
+        let calls = 0;
+        link.eventReceived.on(() => {
+            calls++;
+            throw new Error('observer failed');
+        });
+        ws.send(discovered({ address: 'aa', connectable: true }));
+        ws.send(discovered({ address: 'bb', connectable: true }));
+        await until(() => calls === 2, 'both events arrive');
+        expect(link.connected).to.equal(true);
+        ws.close();
+    });
+
     it('refuses web pages and other paths', async () => {
         const status = (path: string, origin?: string): Promise<string> =>
             failure(
@@ -421,9 +707,17 @@ describe('RemoteBle in the controller', function () {
     it('reports a port that is in use and leaves no BLE behind', async () => {
         const other = new BleProxyServer(new BleProxyHub());
         const port = await other.listen(0, '127.0.0.1');
-        expect(await failure(start({ source: 'proxy', port, host: '127.0.0.1' }))).to.contain('EADDRINUSE');
-        expect(environment.has(Ble)).to.equal(false);
-        await other.close();
+        try {
+            const error = await start({ source: 'proxy', port, host: '127.0.0.1' }).then(
+                () => undefined,
+                (error: unknown) => error,
+            );
+            expect(error).to.be.instanceOf(BleError);
+            expect(String(error)).to.contain(`opened on 127.0.0.1:${port}: `).and.to.contain('EADDRINUSE');
+            expect(environment.has(Ble)).to.equal(false);
+        } finally {
+            await other.close();
+        }
         await new Promise<void>(resolve => connect(port, '127.0.0.1').on('error', () => resolve()));
     });
 });

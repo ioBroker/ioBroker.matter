@@ -29,6 +29,8 @@
     "Be sure, that UDP is enabled and working": "Assurez-vous que UDP est activé et fonctionne",
     "BLE proxy (WebSocket)": "Proxy BLE (WebSocket)",
     "BLE proxy address help": "127.0.0.1 n'autorise que les proxys sur cet hôte. Avec 0.0.0.0, tout appareil du réseau peut se connecter comme proxy, car le protocole n'a pas d'authentification.",
+    "Port must be from 1 to 65535": "Le port doit être compris entre 1 et 65535",
+    "Enter an IP address or a host name": "Saisissez une adresse IP ou un nom d'hôte",
     "BLE source gateway help": "L'adaptateur ble-gateway connecte les appareils : avec son propre adaptateur Bluetooth ou via l'application ioBroker sur une tablette.",
     "BLE source proxy help": "Un programme sur un ordinateur avec Bluetooth se connecte à ce WebSocket et exécute les commandes Bluetooth, par exemple l'exemple noble de cet adaptateur.",
     "ble-gateway adapter": "Adaptateur ble-gateway",

@@ -144,8 +144,8 @@ export class ProxyBleClient implements BleScannerClient {
 
         const peripheral: ProxyPeripheral = {
             address,
-            name,
-            rssi,
+            name: name ?? undefined,
+            rssi: rssi ?? undefined,
             connectable,
             serviceData,
         };

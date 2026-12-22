@@ -15,6 +15,7 @@ import {
     type BleProxyErrorCodeValue,
     BleProxyEvent,
     type DeviceDiscoveredData,
+    isDeviceDiscoveredData,
     type StartScanArgs,
 } from "./BleProxyProtocol";
 
@@ -48,6 +49,7 @@ export class BleProxyHub {
     #scanStoppedAt?: Timestamp;
     /** Connections currently told to scan, for aggregate `scanStopped`. */
     #scanning = new Set<BleProxyLink>();
+    readonly #warnedInvalidDiscovery = new WeakSet<BleProxyLink>();
 
     /** address -> owning connection, every connection that has seen it, and when it was last reported. */
     #owners = new Map<
@@ -167,9 +169,17 @@ export class BleProxyHub {
 
     #onConnectionEvent(connection: BleProxyLink, event: string, data: Record<string, unknown>): void {
         if (event === BleProxyEvent.DeviceDiscovered) {
-            this.#onDeviceDiscovered(connection, data as unknown as DeviceDiscoveredData);
+            if (isDeviceDiscoveredData(data)) {
+                this.#onDeviceDiscovered(connection, data);
+            } else if (this.#warnedInvalidDiscovery.has(connection)) {
+                logger.debug(`[${connection.id}] Ignored an invalid device_discovered event:`, data);
+            } else {
+                // A broken proxy sends every advertisement like this, so only the first one is a warning
+                this.#warnedInvalidDiscovery.add(connection);
+                logger.warn(`[${connection.id}] Ignored an invalid device_discovered event:`, data);
+            }
         } else if (event === BleProxyEvent.ScanStopped) {
-            this.#markNotScanning(connection, (data as { reason?: string }).reason ?? "unknown");
+            this.#markNotScanning(connection, typeof data.reason === "string" ? data.reason : "unknown");
         }
     }
 

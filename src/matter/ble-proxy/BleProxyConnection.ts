@@ -30,8 +30,10 @@ import {
     type BleProxyCommandName,
     type BleProxyEventName,
     type CommandMessage,
-    type EventMessage,
-    type HelloMessage,
+    isBleProxyEventName,
+    isEventMessage,
+    isHello,
+    isResponseMessage,
     type ResponseMessage,
 } from "./BleProxyProtocol";
 
@@ -218,48 +220,52 @@ export class BleProxyConnection implements BleProxyLink {
             return;
         }
 
-        const msg = parsed as Record<string, unknown>;
-
         if (!this.#handshakeComplete) {
-            this.#handleHandshake(msg, handshakeTimer);
+            this.#handleHandshake(parsed, handshakeTimer);
             return;
         }
 
-        if ("id" in msg && "success" in msg) {
-            this.#handleResponse(msg as unknown as ResponseMessage);
+        if (isResponseMessage(parsed)) {
+            this.#handleResponse(parsed);
             return;
         }
 
-        if ("event" in msg && "data" in msg) {
-            const evt = msg as unknown as EventMessage;
-            this.eventReceived.emit(evt.event, evt.data);
+        if (isEventMessage(parsed)) {
+            if (!isBleProxyEventName(parsed.event)) {
+                logger.debug(`[${this.#id}] Ignored event ${parsed.event} of BLE proxy client`);
+                return;
+            }
+            try {
+                this.eventReceived.emit(parsed.event, parsed.data);
+            } catch (err) {
+                logger.warn(`[${this.#id}] Error handling event ${parsed.event}:`, err);
+            }
             return;
         }
 
-        logger.warn(`[${this.#id}] Received unknown message from BLE proxy client:`, msg);
+        logger.warn(`[${this.#id}] Received unknown message from BLE proxy client:`, parsed);
     }
 
-    #handleHandshake(msg: Record<string, unknown>, handshakeTimer: { stop: () => void }): void {
-        if (msg.type !== "hello") {
-            logger.warn(`[${this.#id}] Expected hello message, got: ${JSON.stringify(msg)}`);
+    #handleHandshake(hello: unknown, handshakeTimer: { stop: () => void }): void {
+        if (!isHello(hello)) {
+            logger.warn(`[${this.#id}] Expected hello message, got: ${JSON.stringify(hello)}`);
             this.#ws.close(4002, "Expected hello message");
             this.#cleanup();
             return;
         }
 
-        const hello = msg as unknown as HelloMessage;
         handshakeTimer.stop();
 
         if (hello.version !== BLE_PROXY_PROTOCOL_VERSION) {
             logger.warn(
-                `[${this.#id}] BLE proxy client version ${hello.version} not supported (server supports ${BLE_PROXY_PROTOCOL_VERSION})`,
+                `[${this.#id}] BLE proxy client version ${String(hello.version)} not supported (server supports ${BLE_PROXY_PROTOCOL_VERSION})`,
             );
             this.#ws.send(
                 JSON.stringify({
                     type: "hello_response",
                     version: BLE_PROXY_PROTOCOL_VERSION,
                     error: "unsupported_version",
-                    message: `Server supports protocol version ${BLE_PROXY_PROTOCOL_VERSION}, client sent version ${hello.version}`,
+                    message: `Server supports protocol version ${BLE_PROXY_PROTOCOL_VERSION}, client sent version ${String(hello.version)}`,
                 }),
             );
             this.#ws.close(4003, "Unsupported protocol version");
@@ -283,7 +289,7 @@ export class BleProxyConnection implements BleProxyLink {
         this.#pendingCommands.delete(msg.id);
 
         if (msg.success) {
-            pending.resolver(msg.result);
+            pending.resolver(msg.result ?? undefined);
         } else {
             // `error`/`message` are client-supplied: normalize so the code stays a comparable string.
             pending.rejecter(new BleProxyCommandError(String(msg.error), String(msg.message)));

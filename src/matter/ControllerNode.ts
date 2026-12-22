@@ -66,7 +66,7 @@ import type {
 } from '../ioBrokerTypes';
 import { DEFAULT_CREDENTIAL_ID } from '../ioBrokerTypes';
 import { hasAnyCommissioningCredential, resolveThreadCredential, resolveWifiCredential } from './credentialResolver';
-import { bleSettingsChanged, bleSettingsOf } from './ble-proxy/bleSettings';
+import { bleProxyPortWarning, bleSettingsChanged, bleSettingsOf, bleSourceText } from './ble-proxy/bleSettings';
 import { RemoteBle } from './ble-proxy/RemoteBle';
 import { parseHciId } from './hciId';
 import {
@@ -258,6 +258,10 @@ class Controller implements GeneralNode {
         // Installs the BLE support of @matter/nodejs-ble, which opens the Bluetooth adapter of this host
         environment.vars.set('ble.enable', settings.source === 'local');
         if (settings.source !== 'local') {
+            const portWarning = bleProxyPortWarning(this.#parameters);
+            if (portWarning) {
+                this.#adapter.log.warn(portWarning);
+            }
             this.#remoteBle = new RemoteBle(this.#adapter, environment, settings);
             return;
         }
@@ -290,7 +294,7 @@ class Controller implements GeneralNode {
             await this.#remoteBle?.start();
         } catch (error) {
             this.#adapter.log.error(
-                `BLE commissioning is not available because the port for BLE proxies could not be opened: ${(error as Error).message}. Commissioning over IP still works.`,
+                `BLE commissioning is not available: ${error instanceof Error ? error.message : String(error)}. Commissioning over IP still works.`,
             );
             await this.#closeRemoteBle();
             this.#useBle = false;
@@ -1002,8 +1006,10 @@ class Controller implements GeneralNode {
 
         if (this.#useBle && !(await controllerBleAvailable(serverNode))) {
             this.#useBle = false;
+            const settings = bleSettingsOf(this.#parameters);
+            const errorHint = settings.source === 'local' ? ' (see the error before)' : '';
             this.#adapter.log.warn(
-                'BLE commissioning is not available because the Bluetooth adapter could not be initialized (see the error before). Commissioning over IP still works.',
+                `BLE commissioning is not available because the controller could not use ${bleSourceText(settings)}${errorHint}. Commissioning over IP still works.`,
             );
         }
 

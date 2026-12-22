@@ -1,5 +1,5 @@
 import { BleGatewayClient, BleGatewayTimeoutError } from '../../lib/ble-gateway-client';
-import { BleGatewayLink } from './BleGatewayLink';
+import { BleGatewayLink, messageOf } from './BleGatewayLink';
 import type { BleProxyHub } from './BleProxyHub';
 
 /** What the backend needs of the adapter: its log and timers, and what the client helper uses. */
@@ -24,6 +24,11 @@ export class BleGatewayBackend {
     /** Changes with every start and stop of the gateway, so an attempt of before does nothing any more. */
     #epoch = 0;
     #timer?: ioBroker.Timeout;
+    /**
+     * An unanswered attempt was logged as a warning. The next ones go to the debug log until one succeeds or the
+     * gateway starts or stops.
+     */
+    #unansweredReported = false;
 
     constructor(adapter: BleGatewayAdapter, gateway: string, hub: BleProxyHub) {
         this.#adapter = adapter;
@@ -46,7 +51,18 @@ export class BleGatewayBackend {
 
     /** @returns whether the message was for the gateway client */
     handleMessage(obj: ioBroker.Message): boolean {
-        return obj.from === `system.adapter.${this.#gateway}` && this.#client.handleMessage(obj);
+        if (obj.from !== `system.adapter.${this.#gateway}`) {
+            return false;
+        }
+        // Called from the message handler of the adapter, where a throw becomes an unhandled rejection
+        try {
+            return this.#client.handleMessage(obj);
+        } catch (error) {
+            this.#adapter.log.warn(
+                `Error while handling ${obj.command} message of ${this.#gateway}: ${messageOf(error)}`,
+            );
+            return true;
+        }
     }
 
     handleStateChange(id: string, state: ioBroker.State | null | undefined): void {
@@ -57,6 +73,7 @@ export class BleGatewayBackend {
         }
         this.#alive = alive;
         this.#epoch++;
+        this.#unansweredReported = false;
         this.#clearTimer();
         if (alive) {
             this.#attachAfter(START_DELAY_MS);
@@ -103,11 +120,12 @@ export class BleGatewayBackend {
             if (epoch !== this.#epoch) {
                 return;
             }
-            this.#adapter.log.warn(
-                `${this.#gateway} can not be used for BLE commissioning: ${(error as Error).message}`,
-            );
+            const message = `${this.#gateway} can not be used for BLE commissioning: ${messageOf(error)}`;
             if (error instanceof BleGatewayTimeoutError) {
+                this.#reportUnanswered(message);
                 this.#attachAfter(RETRY_DELAY_MS);
+            } else {
+                this.#adapter.log.warn(message);
             }
             return;
         }
@@ -120,8 +138,19 @@ export class BleGatewayBackend {
             );
             return;
         }
+        this.#unansweredReported = false;
         this.#adapter.log.info(`BLE commissioning uses ${this.#gateway}`);
         this.#link = new BleGatewayLink(this.#client, this.#gateway);
         this.#hub.add(this.#link);
+    }
+
+    /** A gateway that does not answer is asked again every few seconds, and one warning is enough for that. */
+    #reportUnanswered(message: string): void {
+        if (this.#unansweredReported) {
+            this.#adapter.log.debug(message);
+            return;
+        }
+        this.#unansweredReported = true;
+        this.#adapter.log.warn(`${message}. It is asked again in the background.`);
     }
 }

@@ -22,6 +22,18 @@ export class FakeBleGateway {
     stopping = false;
     /** Makes the gateway refuse a scan, as it does without a usable Bluetooth controller. */
     refuseScan = false;
+    /** False for a gateway that is not started yet or hangs: `getStatus` gets no answer. */
+    answerStatus = true;
+    /** A gateway that does not answer `gattConnect`, as while it waits for the device. */
+    holdConnect = false;
+    /** How long the gateway looks for its Bluetooth controller before it registers a subscription and answers. */
+    subscribeDelayMs = 0;
+    /** Factor for the timers of the matter adapter, to run its retries faster. */
+    timeScale = 1;
+    /** Whether the device advertises as soon as a scan starts. */
+    advertiseOnSubscribe = true;
+    /** The subscriptions the gateway has registered and sends packets for. */
+    readonly subscriptions = new Set<string>();
     readonly commands = new Array<string>();
     readonly logs = { info: new Array<string>(), warn: new Array<string>(), error: new Array<string>() };
     lastConnect?: Payload;
@@ -62,7 +74,7 @@ export class FakeBleGateway {
                 this.logs.warn.push('setTimeout called, but adapter is shutting down');
                 return undefined;
             }
-            return setTimeout(callback, ms) as unknown as ioBroker.Timeout;
+            return setTimeout(callback, ms * this.timeScale) as unknown as ioBroker.Timeout;
         },
         clearTimeout: timer => clearTimeout(timer as unknown as NodeJS.Timeout),
     };
@@ -93,6 +105,9 @@ export class FakeBleGateway {
             return;
         }
         this.commands.push(command);
+        if ((command === 'getStatus' && !this.answerStatus) || (command === 'gattConnect' && this.holdConnect)) {
+            return;
+        }
         const answer = (result: unknown): void => {
             setTimeout(() => callback?.(result), this.latencyMs);
         };
@@ -111,13 +126,23 @@ export class FakeBleGateway {
             case 'getStatus':
                 return { features: this.features };
             case 'subscribe':
+                // Like the gateway: the subscription is registered only once the Bluetooth controller is found
+                await new Promise(resolve => setTimeout(resolve, this.subscribeDelayMs));
                 if (this.refuseScan) {
                     throw new Error('Bluetooth adapter not powered on');
                 }
+                this.subscriptions.add(message.subscriptionId);
                 this.lastSubscribe = message;
-                this.advertise();
+                if (this.advertiseOnSubscribe) {
+                    this.advertise();
+                }
                 return {};
             case 'unsubscribe':
+                if (message.subscriptionId === undefined) {
+                    this.subscriptions.clear();
+                } else {
+                    this.subscriptions.delete(message.subscriptionId);
+                }
                 return {};
             case 'gattConnect': {
                 this.lastConnect = message;

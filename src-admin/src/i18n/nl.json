@@ -29,6 +29,8 @@
     "Be sure, that UDP is enabled and working": "Zorg ervoor dat UDP is ingeschakeld en werkt",
     "BLE proxy (WebSocket)": "BLE-proxy (WebSocket)",
     "BLE proxy address help": "127.0.0.1 staat alleen proxy's op deze host toe. Met 0.0.0.0 kan elk apparaat in het netwerk als proxy verbinding maken, want het protocol heeft geen aanmelding.",
+    "Port must be from 1 to 65535": "De poort moet tussen 1 en 65535 liggen",
+    "Enter an IP address or a host name": "Voer een IP-adres of een hostnaam in",
     "BLE source gateway help": "De adapter ble-gateway verbindt de apparaten: met zijn eigen Bluetooth-adapter of via de ioBroker-app op een tablet.",
     "BLE source proxy help": "Een programma op een computer met Bluetooth maakt verbinding met deze WebSocket en voert de Bluetooth-opdrachten uit, bijvoorbeeld het noble-voorbeeld van deze adapter.",
     "ble-gateway adapter": "Adapter ble-gateway",

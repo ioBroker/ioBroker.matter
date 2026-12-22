@@ -161,12 +161,14 @@ export interface RequestMtuResult {
 
 export interface DeviceDiscoveredData {
     address: string;
-    name?: string;
-    rssi?: number;
+    name?: string | null;
+    rssi?: number | null;
     connectable: boolean;
-    service_data?: Record<string, string>; // uuid -> base64
-    manufacturer_data?: Record<string, string>; // id -> base64
-    service_uuids?: string[];
+    service_data?: Record<string, string> | null; // uuid -> base64
+    /** Not read by this side, so not checked when received. */
+    manufacturer_data?: Record<string, string> | null; // id -> base64
+    /** Not read by this side, so not checked when received. */
+    service_uuids?: string[] | null;
 }
 
 export interface DisconnectedData {
@@ -216,7 +218,7 @@ export interface CommandMessage {
 export interface SuccessResponseMessage {
     id: number;
     success: true;
-    result?: Record<string, unknown>;
+    result?: Record<string, unknown> | null;
 }
 
 export interface ErrorResponseMessage {
@@ -231,6 +233,66 @@ export type ResponseMessage = SuccessResponseMessage | ErrorResponseMessage;
 export interface EventMessage {
     event: BleProxyEventName;
     data: Record<string, unknown>;
+}
+
+// ─── Message Validation ──────────────────────────────────────────────────────
+
+// The client is another program. The checks cover what this side reads, as far as a wrong type would throw or
+// mislead, and accept null for every optional field: the Python proxy sends `"name": null` for example.
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isOptional<T>(value: unknown, check: (value: unknown) => value is T): value is T | null | undefined {
+    return value === undefined || value === null || check(value);
+}
+
+function isString(value: unknown): value is string {
+    return typeof value === "string";
+}
+
+function isNumber(value: unknown): value is number {
+    return typeof value === "number";
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+    return isRecord(value) && Object.values(value).every(isString);
+}
+
+const EVENT_NAMES = new Set<unknown>(Object.values(BleProxyEvent));
+
+/** A hello of any version: an unsupported one is answered with a `hello_response` that names the error. */
+export function isHello(message: unknown): message is { type: "hello"; version?: unknown } {
+    return isRecord(message) && message.type === "hello";
+}
+
+export function isResponseMessage(message: unknown): message is ResponseMessage {
+    if (!isRecord(message) || !isNumber(message.id)) {
+        return false;
+    }
+    // `error` and `message` of a failure are turned into strings where they are used
+    return message.success === false || (message.success === true && isOptional(message.result, isRecord));
+}
+
+/** An event of any name, see {@link isBleProxyEventName}. */
+export function isEventMessage(message: unknown): message is { event: string; data: Record<string, unknown> } {
+    return isRecord(message) && isString(message.event) && isRecord(message.data);
+}
+
+export function isBleProxyEventName(event: string): event is BleProxyEventName {
+    return EVENT_NAMES.has(event);
+}
+
+export function isDeviceDiscoveredData(data: unknown): data is DeviceDiscoveredData {
+    return (
+        isRecord(data) &&
+        isString(data.address) &&
+        typeof data.connectable === "boolean" &&
+        isOptional(data.name, isString) &&
+        isOptional(data.rssi, isNumber) &&
+        isOptional(data.service_data, isStringRecord)
+    );
 }
 
 // ─── Error Codes ─────────────────────────────────────────────────────────────

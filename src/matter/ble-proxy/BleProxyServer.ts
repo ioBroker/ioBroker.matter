@@ -1,6 +1,5 @@
 import { Logger } from '@matter/main';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import { BleProxyConnection } from './BleProxyConnection';
@@ -44,7 +43,9 @@ export class BleProxyServer {
                 resolve();
             });
         });
-        return (this.#http.address() as AddressInfo).port;
+        // Only the type allows a string or null here: a server listening on a TCP port has an AddressInfo
+        const address = this.#http.address();
+        return typeof address === 'object' && address !== null ? address.port : port;
     }
 
     async close(): Promise<void> {

@@ -152,6 +152,8 @@ interface ComponentProps {
 interface ComponentState {
     /** If the BLE dialog should be shown */
     bleDialogOpen: boolean;
+    /** False while the BLE dialog holds an invalid entry, which is not in the config. */
+    bleSourceValid: boolean;
     /** If we are currently waiting for backend processing */
     backendProcessingActive: boolean;
     showDiscoveryDialog: boolean;
@@ -197,6 +199,7 @@ class Controller extends Component<ComponentProps, ComponentState> {
             showDiscoveryDialog: false,
             backendProcessingActive: false,
             bleDialogOpen: false,
+            bleSourceValid: true,
             triggerControllerLoad: 0,
             discoveryRunning: false,
             errorText: '',
@@ -408,6 +411,7 @@ class Controller extends Component<ComponentProps, ComponentState> {
                             matter.controller = controller;
                             this.props.updateConfig(matter);
                         }}
+                        onValidityChange={bleSourceValid => this.setState({ bleSourceValid })}
                     />
 
                     <Typography sx={styles.header}>{I18n.t('Default WiFi credentials')}</Typography>
@@ -508,8 +512,9 @@ class Controller extends Component<ComponentProps, ComponentState> {
                             variant="contained"
                             color="primary"
                             disabled={
+                                !this.state.bleSourceValid ||
                                 JSON.stringify(this.props.savedConfig.controller) ===
-                                JSON.stringify(this.props.matter.controller)
+                                    JSON.stringify(this.props.matter.controller)
                             }
                             onClick={async () => {
                                 this.setState({ backendProcessingActive: true, bleDialogOpen: false });
@@ -540,6 +545,7 @@ class Controller extends Component<ComponentProps, ComponentState> {
                             variant="contained"
                             color="primary"
                             disabled={
+                                !this.state.bleSourceValid ||
                                 !this.isRequiredBleInformationProvided() ||
                                 (this.props.matter.controller.ble &&
                                     JSON.stringify(this.props.savedConfig) === JSON.stringify(this.props.matter))

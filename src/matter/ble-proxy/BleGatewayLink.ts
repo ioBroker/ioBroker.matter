@@ -1,4 +1,4 @@
-import { Bytes, Logger, Observable } from '@matter/main';
+import { Bytes, createPromise, Logger, Observable, Seconds, Time, Timestamp } from '@matter/main';
 import { MatterBle } from '@matter/main/protocol';
 import type { BleGatewayClient, BleGatewayPacket, BleGattConnection } from '../../lib/ble-gateway-client';
 import { BleProxyClientDisconnectedError } from './BleProxyConnection';
@@ -22,7 +22,7 @@ const SCAN_SUBSCRIPTION = 'matter-commissioning';
 /** At most one packet per device and second from the gateway during a scan. */
 const SCAN_INTERVAL_MS = 1_000;
 /** An unchanged advertisement is reported again after this time, so the scanner sees that the device is still there. */
-const REPORT_INTERVAL_MS = 30_000;
+const REPORT_INTERVAL = Seconds(30);
 /** The gateway needs up to 10 s more to discover the services, together less than the 60 s of a proxy command. */
 const DISCOVER_TIMEOUT_MS = 15_000;
 const CONNECT_TIMEOUT_MS = 15_000;
@@ -39,7 +39,7 @@ type Commands = {
     ) => Promise<BleProxyCommandMap[C]['result']>;
 };
 
-function messageOf(error: unknown): string {
+export function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
@@ -52,7 +52,9 @@ export class BleGatewayLink implements BleProxyLink {
     readonly #client: BleGatewayClient;
     readonly #connections = new Map<number, GatewayConnection>();
     /** What was last reported for each address in the running scan. */
-    readonly #reported = new Map<string, { content: string; at: number }>();
+    readonly #reported = new Map<string, { content: string; at: Timestamp }>();
+    /** Rejects the commands still waiting for the gateway, see {@link close}. */
+    readonly #abortWaiting = new Set<(error: Error) => void>();
     #nextHandle = 1;
     #connected = true;
     #scanning = false;
@@ -75,7 +77,13 @@ export class BleGatewayLink implements BleProxyLink {
         ...rest: BleProxyCommandMap[C]['args'] extends undefined ? [] : [args: BleProxyCommandMap[C]['args']]
     ): Promise<BleProxyCommandMap[C]['result']> {
         this.#throwIfClosed();
-        return this.#commands[command](rest[0]);
+        const { promise: closed, rejecter } = createPromise<never>();
+        this.#abortWaiting.add(rejecter);
+        try {
+            return await Promise.race([this.#commands[command](rest[0]), closed]);
+        } finally {
+            this.#abortWaiting.delete(rejecter);
+        }
     }
 
     /** Frames of one connection reach the device in the order of the calls: the gateway runs its operations in turn. */
@@ -96,11 +104,15 @@ export class BleGatewayLink implements BleProxyLink {
         });
     }
 
+    /** Commands that still wait for the gateway fail at once, a connect for example would wait up to 45 s. */
     close(): void {
         if (!this.#connected) {
             return;
         }
         this.#connected = false;
+        for (const abort of [...this.#abortWaiting]) {
+            abort(new BleProxyClientDisconnectedError(`The connection to ${this.id} ended before it answered`));
+        }
         if (this.#scanning) {
             void this.#client.unsubscribe(SCAN_SUBSCRIPTION);
         }
@@ -271,8 +283,8 @@ export class BleGatewayLink implements BleProxyLink {
         const connectable = packet.connectable !== false; // a radio may not know it
         const content = `${connectable}|${serviceData.map(({ uuid, data }) => `${uuid}=${Bytes.toHex(data)}`).join('|')}`;
         const last = this.#reported.get(packet.address);
-        const now = Date.now();
-        if (last !== undefined && last.content === content && now - last.at < REPORT_INTERVAL_MS) {
+        const now = Time.nowUs;
+        if (last !== undefined && last.content === content && Timestamp.delta(last.at, now) < REPORT_INTERVAL) {
             return;
         }
         this.#reported.set(packet.address, { content, at: now });

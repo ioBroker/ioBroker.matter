@@ -23,6 +23,7 @@ import MatterAdapterDeviceManagement from './lib/DeviceManagement';
 import type { NodeStateResponse } from './matter/BaseServerNode';
 import BridgedDevice, { type BridgeCreateOptions } from './matter/BridgedDevicesNode';
 import MatterController from './matter/ControllerNode';
+import { localBleOutdated } from './matter/ble-proxy/bleSettings';
 import { isCameraMessageCommand } from './matter/camera/CameraService';
 import { cameraOwnerOfSubscription, GuiSubscriptions, type GuiUnsubscribeReason } from './lib/GuiSubscriptions';
 import MatterDevice, { type DeviceCreateOptions } from './matter/DeviceNode';
@@ -57,6 +58,9 @@ export class MatterAdapter extends Adapter {
     /** The stored bridge and device objects, the disabled ones too: the configuration `getStateUsages` reports */
     readonly #configObjects = new Map<string, ioBroker.ChannelObject>();
     #controller?: MatterController;
+    /** Configuration of the controller created last, for the Bluetooth settings it installed in the environment. */
+    #lastControllerConfig?: MatterControllerConfig;
+    #bleRestartScheduled = false;
     #sendControllerUpdateTimeout?: ioBroker.Timeout;
     /** `null` until the initial sync is done: pages subscribing before that are refused. */
     #_guiSubscribes: GuiSubscriptions | null = null;
@@ -1491,6 +1495,21 @@ export class MatterAdapter extends Adapter {
                     return { result: true };
                 }
 
+                if (
+                    localBleOutdated(
+                        this.#lastControllerConfig,
+                        this.#matterEnvironment.vars.boolean('ble.enable') === true,
+                        config,
+                    )
+                ) {
+                    if (!this.#bleRestartScheduled) {
+                        this.#bleRestartScheduled = true;
+                        this.log.info('Bluetooth settings changed. The adapter will restart in 5 seconds.');
+                        this.setTimeout(() => this.restart(), 5000);
+                    }
+                    return { result: true };
+                }
+                this.#lastControllerConfig = config;
                 this.#controller = this.createMatterController(
                     config,
                     (this.config as MatterAdapterConfig).controllerFabricLabel || `ioBroker ${this.namespace}`,

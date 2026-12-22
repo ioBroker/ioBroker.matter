@@ -1,5 +1,5 @@
 import type { Environment } from '@matter/main';
-import { Ble } from '@matter/main/protocol';
+import { Ble, BleError } from '@matter/main/protocol';
 import { type BleGatewayAdapter, BleGatewayBackend } from './BleGatewayBackend';
 import { BleProxyHub } from './BleProxyHub';
 import { BleProxyServer } from './BleProxyServer';
@@ -29,7 +29,7 @@ export class RemoteBle {
         this.#settings = settings;
     }
 
-    /** @throws {Error} when the port of the WebSocket can not be opened */
+    /** @throws {BleError} when the WebSocket for BLE proxies can not be opened, the message names address and cause */
     async start(): Promise<void> {
         const settings = this.#settings;
         if (settings.source === 'gateway') {
@@ -40,7 +40,15 @@ export class RemoteBle {
                 .catch(error => this.#adapter.log.warn(`${settings.gateway} can not be used: ${error.message}`));
         } else {
             this.#server = new BleProxyServer(this.#hub);
-            const port = await this.#server.listen(settings.port, settings.host);
+            let port: number;
+            try {
+                port = await this.#server.listen(settings.port, settings.host);
+            } catch (error) {
+                throw new BleError(
+                    `The WebSocket for BLE proxies can not be opened on ${settings.host}:${settings.port}: ${error instanceof Error ? error.message : String(error)}`,
+                    { cause: error },
+                );
+            }
             this.#adapter.log.info(`Waiting for BLE proxies on ws://${settings.host}:${port}/ble`);
         }
         this.#environment.set(Ble, this.#ble);

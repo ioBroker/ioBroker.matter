@@ -29,6 +29,8 @@
     "Be sure, that UDP is enabled and working": "确保 UDP 已启用并正常工作",
     "BLE proxy (WebSocket)": "BLE 代理 (WebSocket)",
     "BLE proxy address help": "127.0.0.1 仅允许此主机上的代理。使用 0.0.0.0 时，网络中的任何设备都可以作为代理连接，因为该协议没有登录。",
+    "Port must be from 1 to 65535": "端口必须在 1 到 65535 之间",
+    "Enter an IP address or a host name": "请输入 IP 地址或主机名",
     "BLE source gateway help": "ble-gateway 适配器负责连接设备：使用自己的蓝牙适配器，或通过平板电脑上的 ioBroker 应用。",
     "BLE source proxy help": "带有蓝牙的计算机上的程序连接到此 WebSocket 并执行蓝牙命令，例如此适配器的 noble 示例。",
     "ble-gateway adapter": "ble-gateway 适配器",

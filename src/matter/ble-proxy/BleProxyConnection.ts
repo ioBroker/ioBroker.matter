@@ -23,6 +23,7 @@ import type { BleProxyLink } from "./BleProxyLink";
 import {
     BLE_PROXY_PROTOCOL_VERSION,
     BleProxyCommandError,
+    clientText,
     decodeBinaryFrame,
     encodeBinaryFrame,
     type BinaryFrame,
@@ -124,10 +125,17 @@ export class BleProxyConnection implements BleProxyLink {
 
         ws.on("message", (data, isBinary) => {
             this.#lastSeen = Time.nowUs;
-            if (isBinary) {
-                this.#handleBinaryMessage(data as Buffer);
-            } else {
-                this.#handleTextMessage(data.toString(), handshakeTimer);
+            // An exception would leave this callback uncaught and end the adapter
+            try {
+                if (isBinary) {
+                    this.#handleBinaryMessage(data as Buffer);
+                } else {
+                    this.#handleTextMessage(data.toString(), handshakeTimer);
+                }
+            } catch (error) {
+                logger.warn(`[${this.#id}] Closing the connection after a message it could not handle:`, error);
+                this.#cleanup();
+                ws.close(1002, "Invalid message");
             }
         });
 
@@ -258,14 +266,14 @@ export class BleProxyConnection implements BleProxyLink {
 
         if (hello.version !== BLE_PROXY_PROTOCOL_VERSION) {
             logger.warn(
-                `[${this.#id}] BLE proxy client version ${String(hello.version)} not supported (server supports ${BLE_PROXY_PROTOCOL_VERSION})`,
+                `[${this.#id}] BLE proxy client version ${clientText(hello.version)} not supported (server supports ${BLE_PROXY_PROTOCOL_VERSION})`,
             );
             this.#ws.send(
                 JSON.stringify({
                     type: "hello_response",
                     version: BLE_PROXY_PROTOCOL_VERSION,
                     error: "unsupported_version",
-                    message: `Server supports protocol version ${BLE_PROXY_PROTOCOL_VERSION}, client sent version ${String(hello.version)}`,
+                    message: `Server supports protocol version ${BLE_PROXY_PROTOCOL_VERSION}, client sent version ${clientText(hello.version)}`,
                 }),
             );
             this.#ws.close(4003, "Unsupported protocol version");
@@ -291,8 +299,7 @@ export class BleProxyConnection implements BleProxyLink {
         if (msg.success) {
             pending.resolver(msg.result ?? undefined);
         } else {
-            // `error`/`message` are client-supplied: normalize so the code stays a comparable string.
-            pending.rejecter(new BleProxyCommandError(String(msg.error), String(msg.message)));
+            pending.rejecter(new BleProxyCommandError(clientText(msg.error), clientText(msg.message)));
         }
     }
 

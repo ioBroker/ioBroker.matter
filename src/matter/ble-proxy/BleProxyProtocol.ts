@@ -260,6 +260,11 @@ function isStringRecord(value: unknown): value is Record<string, string> {
     return isRecord(value) && Object.values(value).every(isString);
 }
 
+/** A value of the client as text for a log line or an error, also one whose `toString` was replaced by the JSON. */
+export function clientText(value: unknown): string {
+    return typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+}
+
 const EVENT_NAMES = new Set<unknown>(Object.values(BleProxyEvent));
 
 /** A hello of any version: an unsupported one is answered with a `hello_response` that names the error. */

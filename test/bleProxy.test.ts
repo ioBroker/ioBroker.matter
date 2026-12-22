@@ -16,7 +16,7 @@ import { BleGatewayBackend } from '../src/matter/ble-proxy/BleGatewayBackend';
 import { BleProxyHub } from '../src/matter/ble-proxy/BleProxyHub';
 import type { BleProxyLink } from '../src/matter/ble-proxy/BleProxyLink';
 import { BleProxyServer } from '../src/matter/ble-proxy/BleProxyServer';
-import { BinaryFrameOpcode } from '../src/matter/ble-proxy/BleProxyProtocol';
+import { BinaryFrameOpcode, BleProxyCommandError } from '../src/matter/ble-proxy/BleProxyProtocol';
 import { ProxyBle } from '../src/matter/ble-proxy/ProxyBle';
 import { ProxyBleClient } from '../src/matter/ble-proxy/ProxyBleClient';
 import type { ProxyBleChannel } from '../src/matter/ble-proxy/ProxyBleChannel';
@@ -562,7 +562,12 @@ describe('BLE through the WebSocket /ble and the noble example', function () {
         });
     }
 
-    for (const frame of ['{"type":"hello"}', '{"type":"hello","version":"x"}', '{"type":"hello","version":2}']) {
+    for (const frame of [
+        '{"type":"hello"}',
+        '{"type":"hello","version":"x"}',
+        '{"type":"hello","version":2}',
+        '{"type":"hello","version":{"toString":null}}',
+    ]) {
         it(`answers the hello ${frame} with unsupported_version`, async () => {
             const ws = await rawClient();
             const answers = new Array<unknown>();
@@ -604,6 +609,31 @@ describe('BLE through the WebSocket /ble and the noble example', function () {
             ws.send(JSON.stringify({ id, success: true, result: null }));
         });
         expect(await link.sendCommand('stop_scan')).to.equal(undefined);
+        ws.close();
+    });
+
+    it('closes a connection whose message could not be handled, without an uncaught exception', async () => {
+        hub.add = () => {
+            throw new Error('the hub refused the proxy');
+        };
+        const ws = await rawClient();
+        const closed = new Promise<number>(resolve => ws.on('close', resolve));
+        ws.send(JSON.stringify({ type: 'hello', version: 1 }));
+        expect(await closed).to.equal(1002);
+    });
+
+    it('rejects a command whose failure has an error and message that are no text', async () => {
+        const { ws, link } = await hello();
+        ws.on('message', data => {
+            const { id } = JSON.parse(String(data));
+            ws.send(JSON.stringify({ id, success: false, error: { toString: null }, message: { toString: null } }));
+        });
+        const error = await link.sendCommand('stop_scan').then(
+            () => undefined,
+            (rejection: unknown) => rejection,
+        );
+        expect(error).to.be.instanceOf(BleProxyCommandError);
+        expect(error).to.have.property('code', '{"toString":null}');
         ws.close();
     });
 

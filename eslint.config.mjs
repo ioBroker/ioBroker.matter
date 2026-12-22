@@ -6,7 +6,7 @@ export default [
         languageOptions: {
             parserOptions: {
                 projectService: {
-                    allowDefaultProject: ['*.mjs'],
+                    allowDefaultProject: ['*.mjs', 'examples/*/*.mjs'],
                 },
                 tsconfigRootDir: import.meta.dirname,
             },
@@ -23,6 +23,9 @@ export default [
             'tmp/**/*',
             // Copied unchanged from matterjs-server, so updates stay a plain copy
             'src/matter/custom-clusters/**/*',
+            // Ported from there with few changes, for the same reason
+            'src/matter/ble-proxy/BleProxy{Connection,Hub,Protocol}.ts',
+            'src/matter/ble-proxy/ProxyBle*.ts',
             '.**/*',
         ],
     },

@@ -1,2 +1,7 @@
 # Copied unchanged from matterjs-server, so updates stay a plain copy
 src/matter/custom-clusters/
+# Ported from there with few changes
+src/matter/ble-proxy/BleProxyConnection.ts
+src/matter/ble-proxy/BleProxyHub.ts
+src/matter/ble-proxy/BleProxyProtocol.ts
+src/matter/ble-proxy/ProxyBle*.ts

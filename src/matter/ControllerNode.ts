@@ -66,6 +66,8 @@ import type {
 } from '../ioBrokerTypes';
 import { DEFAULT_CREDENTIAL_ID } from '../ioBrokerTypes';
 import { hasAnyCommissioningCredential, resolveThreadCredential, resolveWifiCredential } from './credentialResolver';
+import { bleProxyPortWarning, bleSettingsChanged, bleSettingsOf, bleSourceText } from './ble-proxy/bleSettings';
+import { RemoteBle } from './ble-proxy/RemoteBle';
 import { parseHciId } from './hciId';
 import {
     BorderRouterRegistry,
@@ -187,6 +189,8 @@ class Controller implements GeneralNode {
     /** Everyone waiting for the running discovery, so a second command joins it instead of starting one. */
     #discoveryCallbacks = new Array<ioBroker.Message>();
     #useBle = false;
+    /** BLE through the ble-gateway adapter or a BLE proxy; not set for a Bluetooth adapter of this host. */
+    #remoteBle?: RemoteBle;
     #commissioningStatus = new Map<number, { status: 'finished' | 'error' | 'inprogress'; result?: MessageResponse }>();
     #observers = new ObserverGroup();
     /**
@@ -236,15 +240,7 @@ class Controller implements GeneralNode {
     init(): void {
         if (this.#parameters.ble) {
             if (hasAnyCommissioningCredential(this.#parameters)) {
-                this.#adapter.matterEnvironment.vars.set('ble.enable', true);
-                const hciId = parseHciId(this.#parameters.hciId);
-                if (hciId !== undefined) {
-                    this.#adapter.matterEnvironment.vars.set('ble.hci.id', hciId);
-                } else if (this.#parameters.hciId?.trim()) {
-                    this.#adapter.log.warn(
-                        `The HCI id "${this.#parameters.hciId}" is not a number from 0 to 255. The default Bluetooth adapter is used.`,
-                    );
-                }
+                this.#initBle();
                 this.#useBle = true;
             } else {
                 this.#adapter.log.warn(
@@ -256,6 +252,61 @@ class Controller implements GeneralNode {
         this.applyConfiguration(this.#parameters, true);
     }
 
+    #initBle(): void {
+        const { matterEnvironment: environment } = this.#adapter;
+        const settings = bleSettingsOf(this.#parameters);
+        // Installs the BLE support of @matter/nodejs-ble, which opens the Bluetooth adapter of this host
+        environment.vars.set('ble.enable', settings.source === 'local');
+        if (settings.source !== 'local') {
+            const portWarning = bleProxyPortWarning(this.#parameters);
+            if (portWarning) {
+                this.#adapter.log.warn(portWarning);
+            }
+            this.#remoteBle = new RemoteBle(this.#adapter, environment, settings);
+            return;
+        }
+        const hciId = parseHciId(settings.hciId);
+        if (hciId !== undefined) {
+            environment.vars.set('ble.hci.id', hciId);
+        } else if (settings.hciId.trim()) {
+            this.#adapter.log.warn(
+                `The HCI id "${settings.hciId}" is not a number from 0 to 255. The default Bluetooth adapter is used.`,
+            );
+        }
+    }
+
+    /**
+     * Messages of the ble-gateway adapter, when the controller uses it for BLE.
+     *
+     * @returns whether the message was one of them
+     */
+    handleBleMessage(obj: ioBroker.Message): boolean {
+        return this.#remoteBle?.handleMessage(obj) ?? false;
+    }
+
+    /** Tells the BLE side when the ble-gateway instance starts or stops. */
+    handleBleStateChange(id: string, state: ioBroker.State | null | undefined): void {
+        this.#remoteBle?.handleStateChange(id, state);
+    }
+
+    async #startRemoteBle(): Promise<void> {
+        try {
+            await this.#remoteBle?.start();
+        } catch (error) {
+            this.#adapter.log.error(
+                `BLE commissioning is not available: ${error instanceof Error ? error.message : String(error)}. Commissioning over IP still works.`,
+            );
+            await this.#closeRemoteBle();
+            this.#useBle = false;
+        }
+    }
+
+    async #closeRemoteBle(): Promise<void> {
+        const remoteBle = this.#remoteBle;
+        this.#remoteBle = undefined;
+        await remoteBle?.close();
+    }
+
     applyConfiguration(config: MatterControllerConfig, isInit = false): MessageResponse {
         const currentConfig: MatterControllerConfig = {
             enabled: true,
@@ -264,7 +315,7 @@ class Controller implements GeneralNode {
             ...(this.#parameters as Partial<MatterControllerConfig>),
         };
 
-        if (!isInit && (config.ble !== currentConfig.ble || config.hciId !== currentConfig.hciId)) {
+        if (!isInit && bleSettingsChanged(currentConfig, config)) {
             this.#adapter.setTimeout(() => this.#adapter.restart(), 5000);
             // Restart of the adapter needed
             return {
@@ -463,6 +514,7 @@ class Controller implements GeneralNode {
         this.#unwatchAllPeers();
         // A node that will not close keeps its mDNS sockets and storage handles
         await serverNode.close().catch(error => this.#adapter.log.warn(`Error closing controller: ${error}`));
+        await this.#closeRemoteBle().catch(error => this.#adapter.log.warn(`Error closing the BLE proxy: ${error}`));
         await this.#closeCertificateService().catch(error =>
             this.#adapter.log.warn(`Error closing the DCL certificate service: ${error}`),
         );
@@ -869,11 +921,14 @@ class Controller implements GeneralNode {
 
     async #start(): Promise<void> {
         await this.#registerCertificateService();
+        // Before the node, which looks for BLE in the environment when it is created
+        await this.#startRemoteBle();
         let serverNode: ServerNode;
         let otaProvider: Endpoint<OtaProviderEndpoint>;
         try {
             ({ serverNode, otaProvider } = await this.#createServerNode());
         } catch (error) {
+            await this.#closeRemoteBle();
             await this.#closeCertificateService();
             throw error;
         }
@@ -951,8 +1006,10 @@ class Controller implements GeneralNode {
 
         if (this.#useBle && !(await controllerBleAvailable(serverNode))) {
             this.#useBle = false;
+            const settings = bleSettingsOf(this.#parameters);
+            const errorHint = settings.source === 'local' ? ' (see the error before)' : '';
             this.#adapter.log.warn(
-                'BLE commissioning is not available because the Bluetooth adapter could not be initialized (see the error before). Commissioning over IP still works.',
+                `BLE commissioning is not available because the controller could not use ${bleSourceText(settings)}${errorHint}. Commissioning over IP still works.`,
             );
         }
 
@@ -2415,6 +2472,11 @@ class Controller implements GeneralNode {
                     this.#cameraRequestor = undefined;
                     await serverNode?.close();
                 },
+            },
+            // After the node, which closes its BLE connections through it. The gateway may not answer any more.
+            {
+                what: 'BLE proxy',
+                run: () => stopWithin('ble-proxy', this.#closeRemoteBle()),
             },
             {
                 what: 'DCL certificate service',

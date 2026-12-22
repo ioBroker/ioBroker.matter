@@ -85,6 +85,26 @@ These checks apply to pairing from the adapter's admin. When a device is paired 
 runs the attestation part of the pairing, and the adapter does not apply these checks. Devices that are already paired
 are not checked again.
 
+## Bluetooth for the controller (BLE commissioning)
+New Matter devices are paired over Bluetooth. The controller needs a Bluetooth radio near the device for that, but it does not have to be in the ioBroker host. Choose it in the Bluetooth dialog of the **Controller** tab under **Bluetooth radio**:
+
+| Bluetooth radio                | Who connects to the device                                                                                       |
+|--------------------------------|------------------------------------------------------------------------------------------------------------------|
+| Bluetooth adapter of this host | The matter adapter itself (as before)                                                                            |
+| ble-gateway adapter            | The [ble-gateway adapter](https://github.com/ioBroker/ioBroker.ble-gateway), with its own Bluetooth adapter or through the ioBroker app on a tablet |
+| BLE proxy (WebSocket)          | A program on another computer that connects to the WebSocket `/ble` of this adapter                              |
+
+### ble-gateway adapter
+The adapters talk over the ioBroker message bus, so no port is opened. The ble-gateway adapter must know the command `gattWriteAndSubscribe`; the log says so if it is too old. For the app, allow the tablet to connect devices with the state `ble-gateway.0.radios.<id>.allowGatt`. The app must support the operation `writeAndSubscribe`; tablets with an older app are passed over. If the host of ble-gateway has no Bluetooth adapter, set its controller to **None**, otherwise the scan fails.
+
+### BLE proxy (WebSocket)
+The protocol is the one of [matterjs-server](https://github.com/matter-js/matterjs-server/blob/main/docs/ble-proxy-protocol.md), so its proxies work here too. [examples/noble-ble-proxy](examples/noble-ble-proxy) is a small proxy with [noble](https://github.com/stoprocent/noble) for a computer with a Bluetooth adapter, for example a Raspberry Pi, and a template for your own.
+
+**The protocol has no login.** By default only programs on the ioBroker host can connect (`127.0.0.1`). Listen on another address only in a network you trust.
+
+### Why write and subscribe are one command
+A Matter device starts a Bluetooth session with a handshake: the controller writes the request to the characteristic C1 and must then enable the indications of C2 at once, because the answer comes there. With two separate commands, the way over the network or the message bus lies between the two steps. The answer is lost then and the pairing fails. That is why a proxy must carry out `write_and_subscribe` as one step next to the radio.
+
 ## ToDo
 * Texts are partially in english
 * Sync min/max from Matter into ioBroker objects
@@ -190,6 +210,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 
 ## Changelog
 ### **WORK IN PROGRESS**
+* (@GermanBluefox) Controller: Added BLE commissioning through the ble-gateway adapter or a BLE proxy
 * (@Apollon77) Controller: Added the speed level (percent) and airflow direction of the fan of room air conditioners. SPEED now offers only the fan steps the air conditioner supports
 * (@GermanBluefox) The selected tab in the instance settings is visible again with the modern light theme of admin
 * (@GermanBluefox) Device manager: a camera shows its picture on its card (JPEG snapshots), with buttons to pan, tilt and zoom, its presets and its motion. A speaker shows its volume and mute as a player. This needs a GUI with `@iobroker/dm-gui-components` 10.2 or newer; older ones show these as ordinary controls

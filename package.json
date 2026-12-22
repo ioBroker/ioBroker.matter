@@ -35,7 +35,8 @@
     "@matter/thread-br-client": "0.18.2",
     "axios": "^1.22.0",
     "jsonwebtoken": "^9.0.3",
-    "sdp-transform": "^3.0.0"
+    "sdp-transform": "^3.0.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@alcalzone/release-script": "^5.2.1",
@@ -52,6 +53,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^22.20.8",
     "@types/sdp-transform": "^3.0.0",
+    "@types/ws": "^8.18.2",
     "colorette": "^2.0.20",
     "cross-env": "^10.1.0",
     "esbuild": "^0.28.2",

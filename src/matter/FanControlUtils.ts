@@ -3,8 +3,8 @@ import { AirConditionerSpeed, AirConditionerSwing } from '../lib/devices/AirCond
 
 /**
  * The fixed SPEED to FanMode mapping of paired (controller) devices. Matter's `FanMode` has no Quiet or Turbo step,
- * so both fold onto the nearest one they degrade to. `reportDegraded` lets the caller decide how loudly to say so — a
- * fan changes speed far more often than an air conditioner does.
+ * so both fold onto the nearest one they degrade to. `reportDegraded` is called for each such fold, so the caller can
+ * log it.
  */
 export function mapSpeedToFanMode(
     speed: AirConditionerSpeed | undefined,

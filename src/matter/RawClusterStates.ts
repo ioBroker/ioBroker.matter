@@ -43,9 +43,14 @@ export type RawClusterExposure = {
     exposeMatterApplicationClusterData?: boolean;
 };
 
-/** The numbers in a global list attribute such as `attributeList`, which the cluster state holds as plain values. */
+/**
+ * The distinct numbers in a global list attribute such as `attributeList`, which the cluster state holds as plain
+ * values. Each entry becomes one state with one subscription, so an id the peer lists twice must appear once.
+ */
 function numberList(value: unknown): number[] {
-    return Array.isArray(value) ? value.filter((entry): entry is number => typeof entry === 'number') : [];
+    return Array.isArray(value)
+        ? [...new Set(value.filter((entry): entry is number => typeof entry === 'number'))]
+        : [];
 }
 
 /**
@@ -57,9 +62,11 @@ function numberList(value: unknown): number[] {
  * calls {@link unsubscribeAll} and {@link clear}.
  */
 export class RawClusterStates {
-    #endpointMap = new Map<number, { baseId: string; endpoint: Endpoint }>();
+    #endpointBaseIds = new Map<number, string>();
+    /** The type of each attribute state; an attribute is only listed once its state object exists */
     #attributeTypeMap = new Map<string, ioBroker.CommonType>();
     #attributeLeafIdMap = new Map<string, string>();
+    /** The events whose state object exists */
     #eventMap = new Set<string>();
     #subscriptions = new Map<string, SubscribeCallback>();
 
@@ -151,7 +158,7 @@ export class RawClusterStates {
         value: unknown,
     ): Promise<void> {
         const targetType = this.#attributeTypeMap.get(this.#getAttributeMapId(endpointId, clusterId, attributeId));
-        const endpointBaseId = this.#endpointMap.get(endpointId)?.baseId;
+        const endpointBaseId = this.#endpointBaseIds.get(endpointId);
         if (targetType === undefined || endpointBaseId === undefined) {
             return;
         }
@@ -183,7 +190,7 @@ export class RawClusterStates {
         if (!this.#eventMap.has(this.#getEventMapId(endpointId, clusterId, eventId))) {
             return;
         }
-        const endpointBaseId = this.#endpointMap.get(endpointId)?.baseId;
+        const endpointBaseId = this.#endpointBaseIds.get(endpointId);
         if (endpointBaseId === undefined) {
             return;
         }
@@ -204,7 +211,7 @@ export class RawClusterStates {
 
     /** Forgets the endpoints, attribute types and events, so later changes write no raw state until the next setup. */
     clear(): void {
-        this.#endpointMap.clear();
+        this.#endpointBaseIds.clear();
         this.#attributeTypeMap.clear();
         this.#attributeLeafIdMap.clear();
         this.#eventMap.clear();
@@ -275,7 +282,6 @@ export class RawClusterStates {
                 type = 'object';
             }
         }
-        this.#attributeTypeMap.set(this.#getAttributeMapId(endpointId, clusterId, attributeId), type);
         return { type, states: Object.keys(states).length > 0 ? states : undefined };
     }
 
@@ -296,7 +302,7 @@ export class RawClusterStates {
         const exposeMatterSystemClusterData =
             options?.exposeMatterSystemClusterData ?? this.nodeExposure().exposeMatterSystemClusterData;
 
-        this.#endpointMap.set(endpoint.number, { baseId: endpointBaseId, endpoint });
+        this.#endpointBaseIds.set(endpoint.number, endpointBaseId);
 
         await this.adapter.setObjectNotExists(endpointBaseId, {
             type: 'folder',
@@ -366,6 +372,7 @@ export class RawClusterStates {
                 const attrName = attrModel ? camelize(attrModel.name) : `unknownAttribute_${toHex(attributeId)}`;
                 const attributeBaseId = `${clusterBaseId}.attributes.${this.#getAttributeStateLeafId(clusterId, attributeId, attrModel)}`;
 
+                const attributeMapId = this.#getAttributeMapId(endpoint.number, clusterId, attributeId);
                 const determined = this.#determineIoBrokerDatatype(
                     endpoint.number,
                     clusterId,
@@ -382,10 +389,6 @@ export class RawClusterStates {
                     (await this.adapter.getObjectAsync(attributeBaseId))?.common.type === 'mixed'
                 ) {
                     targetType = 'mixed';
-                    this.#attributeTypeMap.set(
-                        this.#getAttributeMapId(endpoint.number, clusterId, attributeId),
-                        targetType,
-                    );
                 }
                 const writeModel = attrModel?.effectiveAccess?.writable
                     ? BehaviorType.schema.attributes(attributeId)
@@ -395,11 +398,7 @@ export class RawClusterStates {
                     common: {
                         name: attrName,
                         role: 'state',
-                        // A report since the type was determined may have made the state mixed
-                        type:
-                            this.#attributeTypeMap.get(
-                                this.#getAttributeMapId(endpoint.number, clusterId, attributeId),
-                            ) ?? targetType,
+                        type: targetType,
                         read: true,
                         write: writeModel !== undefined,
                         states: targetStates,
@@ -407,6 +406,8 @@ export class RawClusterStates {
                     },
                     native: {},
                 });
+                // Reports skip an attribute until it is listed here; the value written below covers them
+                this.#attributeTypeMap.set(attributeMapId, targetType);
                 addedAttributes++;
 
                 // An attribute the peer never reported is absent from its state, so what is there is worth
@@ -462,7 +463,6 @@ export class RawClusterStates {
                 const eventName = camelize(eventModel.name);
                 const eventBaseId = `${clusterBaseId}.events.${eventName}`;
 
-                this.#eventMap.add(this.#getEventMapId(endpoint.number, clusterId, eventId));
                 await this.adapter.extendObjectAsync(eventBaseId, {
                     type: 'state',
                     common: {
@@ -474,6 +474,7 @@ export class RawClusterStates {
                     },
                     native: {},
                 });
+                this.#eventMap.add(this.#getEventMapId(endpoint.number, clusterId, eventId));
                 addedEvents++;
             }
             if (addedEvents > 0) {
@@ -553,9 +554,9 @@ export class RawClusterStates {
     }
 
     /**
-     * Writes the raw state of an attribute whose type {@link #determineIoBrokerDatatype} has set. A 64-bit integer
-     * beyond the safe integer range arrives as a bigint; only text holds it exactly, so its number state becomes
-     * `mixed` first and stays so, also for later small values.
+     * Writes the raw state of an attribute, if its state object exists (see {@link #attributeTypeMap}). A 64-bit
+     * integer beyond the safe integer range arrives as a bigint; only text holds it exactly, so its number state
+     * becomes `mixed` first and stays so, also for later small values.
      */
     async #setAttributeState(
         stateId: string,
@@ -575,44 +576,36 @@ export class RawClusterStates {
         }
         await this.adapter.setState(
             stateId,
-            this.#formatAttributeServerValue(
-                endpointId,
-                attributeValue,
-                this.#attributeTypeMap.get(mapId) ?? targetType,
-            ),
+            this.#formatAttributeServerValue(attributeValue, this.#attributeTypeMap.get(mapId) ?? targetType),
             true,
         );
     }
 
-    #formatAttributeServerValue(
-        _endpointId: number,
-        attributeValue: any,
-        targetType: ioBroker.CommonType,
-    ): ioBroker.StateValue {
-        let value: any;
+    /** A value that does not fit a `number` state becomes `null`, as a state value must have the state's type. */
+    #formatAttributeServerValue(attributeValue: unknown, targetType: ioBroker.CommonType): ioBroker.StateValue {
         if (attributeValue === null || attributeValue === undefined) {
-            value = null;
-        } else if (typeof attributeValue === 'bigint' && (targetType === 'number' || targetType === 'mixed')) {
-            value = isSafeInteger(attributeValue) ? Number(attributeValue) : attributeValue.toString();
-        } else if (targetType === 'object') {
-            value = asJson(attributeValue);
-        } else if (targetType === 'number') {
-            if (typeof attributeValue === 'number') {
-                value = attributeValue;
-            } else {
-                value = 'NaN';
-            }
-        } else if (targetType === 'boolean') {
-            value = !!attributeValue;
-        } else if (targetType === 'string') {
-            value = attributeValue.toString();
-        } else {
-            if (typeof attributeValue === 'object') {
-                value = asJson(attributeValue);
-            } else {
-                value = attributeValue;
-            }
+            return null;
         }
-        return value;
+        if (typeof attributeValue === 'bigint' && (targetType === 'number' || targetType === 'mixed')) {
+            return isSafeInteger(attributeValue) ? Number(attributeValue) : attributeValue.toString();
+        }
+        switch (targetType) {
+            case 'object':
+                return asJson(attributeValue);
+            case 'number':
+                return typeof attributeValue === 'number' ? attributeValue : null;
+            case 'boolean':
+                return !!attributeValue;
+            case 'string':
+                return typeof attributeValue === 'string' ? attributeValue : asJson(attributeValue);
+        }
+        if (
+            typeof attributeValue === 'string' ||
+            typeof attributeValue === 'number' ||
+            typeof attributeValue === 'boolean'
+        ) {
+            return attributeValue;
+        }
+        return asJson(attributeValue);
     }
 }

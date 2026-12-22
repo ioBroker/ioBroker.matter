@@ -193,6 +193,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 * (@Apollon77) Controller: Added the speed level (percent) and airflow direction of the fan of room air conditioners. SPEED now offers only the fan steps the air conditioner supports
 * (@GermanBluefox) The selected tab in the instance settings is visible again with the modern light theme of admin
 * (@GermanBluefox) Device manager: a camera shows its picture on its card (JPEG snapshots), with buttons to pan, tilt and zoom, its presets and its motion. A speaker shows its volume and mute as a player. This needs a GUI with `@iobroker/dm-gui-components` 10.2 or newer; older ones show these as ordinary controls
+* (@Apollon77) Device manager: the camera card loads a new picture every 2 minutes. For a sleeping or battery powered camera it loads one only on a click
 * (@Apollon77) Controller: setting the level of a light to 0 turns it off and the level stays 0. Switching it on then sets the maximum level; switching off with the power state keeps the level
 * (@Apollon77) Controller: a level above 0 written right after switching a device off turns it on again, also for pumps and speakers
 * (@Apollon77) Controller: an HCI id outside 0 to 255 is no longer passed to BLE; a warning names it and the default Bluetooth adapter is used

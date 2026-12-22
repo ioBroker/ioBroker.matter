@@ -421,6 +421,7 @@ describe('BLE through the WebSocket /ble and the noble example', function () {
     let server: BleProxyServer;
     let port: number;
     let proxy: NobleBleProxy;
+    let proxyFor: (options?: { jsonNotifications?: boolean }) => NobleBleProxy;
 
     beforeEach(async () => {
         peripheral = new SimulatedMatterPeripheral(ADDRESS, DISCRIMINATOR);
@@ -431,7 +432,9 @@ describe('BLE through the WebSocket /ble and the noble example', function () {
         port = await server.listen(0, '127.0.0.1');
         const example = '../examples/noble-ble-proxy/noble-ble-proxy.mjs';
         const { NobleBleProxy } = await import(example);
-        proxy = new NobleBleProxy({ url: `ws://127.0.0.1:${port}/ble`, noble, log: () => {} });
+        proxyFor = options =>
+            new NobleBleProxy({ url: `ws://127.0.0.1:${port}/ble`, noble, log: () => {}, ...options });
+        proxy = proxyFor();
     });
 
     afterEach(async () => {
@@ -446,6 +449,36 @@ describe('BLE through the WebSocket /ble and the noble example', function () {
         const channel = await exchangeMessages(ble, peripheral);
         expect(peripheral.operations.slice(0, 3)).to.deep.equal(['connect', 'handshake', 'subscribe']);
         await channel.close();
+        await until(() => peripheral.state === 'disconnected', 'the device is disconnected');
+    });
+
+    it('carries Matter messages both ways with notifications as JSON events', async () => {
+        proxy = proxyFor({ jsonNotifications: true });
+        await proxy.start();
+        const channel = await exchangeMessages(ble, peripheral);
+        await channel.close();
+    });
+
+    it('disconnects a device whose connect finished after the adapter went', async () => {
+        let link: BleProxyLink | undefined;
+        hub.add = added => (link = added);
+        let open = (): void => {};
+        const gate = new Promise<void>(resolve => (open = resolve));
+        const connect = peripheral.connectAsync.bind(peripheral);
+        let connecting = false;
+        peripheral.connectAsync = async () => {
+            connecting = true;
+            await gate;
+            await connect();
+        };
+        await proxy.start();
+        await link!.sendCommand('start_scan', { service_uuids: ['fff6'], allow_duplicates: false });
+        await sleep(20);
+        link!.sendCommand('connect', { address: ADDRESS }).catch(() => {});
+        await until(() => connecting, 'the connect has started');
+        await server.close();
+        open();
+        await until(() => peripheral.operations.includes('connect'), 'the device is connected');
         await until(() => peripheral.state === 'disconnected', 'the device is disconnected');
     });
 

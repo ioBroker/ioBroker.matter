@@ -72,17 +72,27 @@ export class NobleBleProxy {
     /** handle -> { peripheral, services, characteristics, listeners, writeCharacteristic, chain } */
     #connections = new Map();
     #nextHandle = 1;
+    /** Changes when the connection to the adapter ends: what was asked before belongs to nobody any more. */
+    #session = 0;
+    #jsonNotifications;
 
     /**
      * @param options what the proxy works with
      * @param options.url the WebSocket of the adapter
      * @param options.noble the noble instance
      * @param options.log takes the log lines, default is the console
+     * @param options.jsonNotifications sends notifications as `characteristic_notification` events, not binary frames
      */
-    constructor({ url, noble, log = message => console.log(`${new Date().toISOString()} ${message}`) }) {
+    constructor({
+        url,
+        noble,
+        log = message => console.log(`${new Date().toISOString()} ${message}`),
+        jsonNotifications = false,
+    }) {
         this.#url = url;
         this.#noble = noble;
         this.#log = log;
+        this.#jsonNotifications = jsonNotifications;
         noble.on('discover', peripheral => this.#onDiscover(peripheral));
         noble.on('stateChange', state => {
             this.#log(`Bluetooth adapter: ${state}`);
@@ -101,6 +111,7 @@ export class NobleBleProxy {
 
     async stop() {
         this.#stopped = true;
+        this.#session++;
         clearTimeout(this.#reconnectTimer);
         this.#ws?.close();
         await this.#releaseAll();
@@ -149,6 +160,7 @@ export class NobleBleProxy {
             if (this.#stopped) {
                 return;
             }
+            this.#session++;
             this.#log(`Not connected to ${this.#url}, next attempt in ${RECONNECT_DELAY_MS / 1000} s`);
             // The adapter forgot this proxy with everything it had
             void this.#releaseAll();
@@ -166,15 +178,21 @@ export class NobleBleProxy {
     }
 
     async #onCommand({ id, command, args = {} }) {
+        const session = this.#session;
+        let response;
         try {
             const run = Object.hasOwn(this.#commands, command) ? this.#commands[command] : undefined;
             if (run === undefined) {
                 throw new ProxyError('internal_error', `Unknown command ${command}`);
             }
-            this.#send({ id, success: true, result: await run(args) });
+            response = { id, success: true, result: await run(args, session) };
         } catch (error) {
             this.#log(`${command}: ${error.message}`);
-            this.#send({ id, success: false, error: error.code ?? 'internal_error', message: error.message });
+            response = { id, success: false, error: error.code ?? 'internal_error', message: error.message };
+        }
+        // The ids of a new connection start again, so an answer must not reach it
+        if (session === this.#session) {
+            this.#send(response);
         }
     }
 
@@ -210,7 +228,7 @@ export class NobleBleProxy {
             await this.#updateScan();
         },
 
-        connect: async ({ address, timeout = CONNECT_TIMEOUT_MS }) => {
+        connect: async ({ address, timeout = CONNECT_TIMEOUT_MS }, session) => {
             const peripheral = this.#peripherals.get(address);
             if (peripheral === undefined) {
                 throw new ProxyError('device_not_found', `${address} was not found by the scan`);
@@ -252,6 +270,10 @@ export class NobleBleProxy {
             }
             if (peripheral.state !== 'connected') {
                 throw new ProxyError('connection_failed', `${address} disconnected`);
+            }
+            if (session !== this.#session) {
+                void peripheral.disconnectAsync().catch(() => {});
+                throw new ProxyError('connection_failed', 'The adapter went away while connecting');
             }
             this.#connections.set(handle, connection);
             // 23 is what every link has. Never report more than it can carry.
@@ -390,7 +412,17 @@ export class NobleBleProxy {
             return;
         }
         const header = Buffer.from([FRAME_NOTIFICATION, handle >> 8, handle & 0xff]);
-        const listener = data => this.#send(Buffer.concat([header, data]));
+        const listener = this.#jsonNotifications
+            ? data =>
+                  this.#send({
+                      event: 'characteristic_notification',
+                      data: {
+                          connection_handle: handle,
+                          characteristic_uuid: characteristic.uuid,
+                          value: data.toString('base64'),
+                      },
+                  })
+            : data => this.#send(Buffer.concat([header, data]));
         connection.listeners.set(characteristic, listener);
         characteristic.on('data', listener);
     }

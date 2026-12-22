@@ -295,6 +295,12 @@ export function isDeviceDiscoveredData(data: unknown): data is DeviceDiscoveredD
     );
 }
 
+export function isCharacteristicNotificationData(data: unknown): data is CharacteristicNotificationData {
+    return (
+        isRecord(data) && isNumber(data.connection_handle) && isString(data.characteristic_uuid) && isString(data.value)
+    );
+}
+
 // ─── Error Codes ─────────────────────────────────────────────────────────────
 
 export const BleProxyErrorCode = {

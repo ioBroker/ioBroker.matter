@@ -36,6 +36,7 @@ import {
     BleProxyCommandError,
     BleProxyErrorCode,
     BleProxyEvent,
+    isCharacteristicNotificationData,
 } from "./BleProxyProtocol";
 import type { ProxyBleScanner } from "./ProxyBleScanner";
 
@@ -368,7 +369,10 @@ export class ProxyBleChannel extends BleChannel<Bytes> {
         if (frame.connectionHandle !== this.#link.connectionHandle || frame.opcode !== BinaryFrameOpcode.Notification) {
             return;
         }
-        const data = new Uint8Array(frame.payload);
+        this.#onNotification(new Uint8Array(frame.payload));
+    };
+
+    #onNotification(data: Uint8Array) {
         const handshake = this.#pendingHandshake;
         if (handshake !== undefined) {
             if (isBtpHandshakeResponse(data)) {
@@ -382,11 +386,18 @@ export class ProxyBleChannel extends BleChannel<Bytes> {
             return;
         }
         this.#forwardToSession(this.#session, data);
-    };
+    }
 
     readonly #onEvent = (event: string, data: Record<string, unknown>) => {
         if (event === BleProxyEvent.Disconnected && data.connection_handle === this.#link.connectionHandle) {
             this.#peripheralLost(`Peripheral ${this.#link.peripheralAddress} disconnected unexpectedly`);
+        } else if (
+            event === BleProxyEvent.CharacteristicNotification &&
+            isCharacteristicNotificationData(data) &&
+            data.connection_handle === this.#link.connectionHandle &&
+            toCanonicalUuid(data.characteristic_uuid) === MatterBle.C2_CHARACTERISTIC_UUID
+        ) {
+            this.#onNotification(new Uint8Array(Buffer.from(data.value, "base64")));
         }
     };
 

@@ -189,7 +189,7 @@ Tests are located in the `test/` directory and use ts-node for direct TypeScript
 -->
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 1.4.2 (2026-12-22)
 * (@Apollon77) Controller: Added the speed level (percent) and airflow direction of the fan of room air conditioners. SPEED now offers only the fan steps the air conditioner supports
 * (@GermanBluefox) The selected tab in the instance settings is visible again with the modern light theme of admin
 * (@GermanBluefox) Device manager: a camera shows its picture on its card (JPEG snapshots), with buttons to pan, tilt and zoom, its presets and its motion. A speaker shows its volume and mute as a player. This needs a GUI with `@iobroker/dm-gui-components` 10.2 or newer; older ones show these as ordinary controls

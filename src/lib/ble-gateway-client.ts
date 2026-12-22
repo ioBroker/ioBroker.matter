@@ -103,11 +103,12 @@ function isOptionalString(v: unknown): v is string | null | undefined {
     return v === undefined || v === null || typeof v === 'string';
 }
 
-// Checks what decode() reads, so decode() can not throw.
+// Checks what decode() reads, so decode() can not throw. An empty id would make drop() unsubscribe everything.
 function isRawPacket(m: unknown): m is RawPacket {
     return (
         isObject(m) &&
         typeof m.subscriptionId === 'string' &&
+        m.subscriptionId !== '' &&
         typeof m.address === 'string' &&
         isOptionalString(m.manufacturerData) &&
         (m.serviceData === undefined ||
@@ -798,16 +799,19 @@ export class BleGatewayClient {
         } catch (e) {
             error = e;
         }
-        if (this.latestSubscribe.get(subscriptionId) !== request) {
-            return; // a newer subscribe for this id is under way and reports for both
+        const newest = this.latestSubscribe.get(subscriptionId) === request;
+        if (newest) {
+            this.latestSubscribe.delete(subscriptionId);
         }
-        this.latestSubscribe.delete(subscriptionId);
         if (this.destroyed || this.entries.get(subscriptionId) !== entry) {
             // The gateway may register a subscription after the unsubscribe for it arrived
             if (!error && !this.destroyed && !this.entries.has(subscriptionId) && this.gatewayAlive) {
                 await this.drop(subscriptionId);
             }
             return; // unsubscribed or replaced meanwhile
+        }
+        if (!newest) {
+            return; // a newer subscribe for this id reports for both
         }
         if (!error) {
             this.setConnected(true);

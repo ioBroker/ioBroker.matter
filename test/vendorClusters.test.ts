@@ -5,6 +5,8 @@ import {
     type ClientNode,
     ClusterId,
     ControllerBehavior,
+    EndpointInitializer,
+    ClientEndpointInitializer,
     EndpointNumber,
     MockStorageService,
     NodeId,
@@ -20,6 +22,7 @@ import { SubscribeManager } from '../src/lib/SubscribeManager';
 import type { MatterAdapter } from '../src/main';
 import { keepsHexAttributeStateId } from '../src/matter/customClusterIds';
 import { GeneralMatterNode } from '../src/matter/GeneralMatterNode';
+import { RawClusterStates } from '../src/matter/RawClusterStates';
 import ioBrokerDeviceFabric from '../src/matter/to-iobroker/ioBrokerFactory';
 import type { GenericDeviceToIoBroker } from '../src/matter/to-iobroker/GenericDeviceToIoBroker';
 
@@ -62,6 +65,8 @@ function descriptor(
 interface Int64Attributes {
     breadcrumb: number | bigint;
     activePower: number | bigint | null;
+    /** The AttributeList of GeneralCommissioning, if not the one the cluster has */
+    commissioningAttributeList?: number[];
 }
 
 function seedEvePlug(store: Store, fabricIndex: number, int64?: Int64Attributes): void {
@@ -122,7 +127,7 @@ function seedEvePlug(store: Store, fabricIndex: number, int64?: Int64Attributes)
             '0': int64.breadcrumb,
             '65528': [],
             '65529': [],
-            '65531': [0, 65528, 65529, 65531, 65532, 65533],
+            '65531': int64.commissioningAttributeList ?? [0, 65528, 65529, 65531, 65532, 65533],
             '65532': {},
             '65533': 2,
             __version__: 6,
@@ -142,7 +147,7 @@ function seedEvePlug(store: Store, fabricIndex: number, int64?: Int64Attributes)
         [0x0011]: new Uint8Array([0x0f, 0x00]), // LedGridEnableMask, octstr
         [0x0019]: { eavesWhiteLightCount: 2, eavesBlueLightCount: null }, // InstallationConfiguration, struct
         '65528': [0x0b],
-        '65529': [0x0a], // PreviewEffect
+        '65529': [0x0a, 0x0a], // PreviewEffect, listed twice as a peer may do
         '65531': [0x0011, 0x0019, 65528, 65529, 65531, 65532, 65533],
         '65532': {},
         '65533': 1,
@@ -375,6 +380,9 @@ describe('Custom cluster definitions (controller: vendor clusters to ioBroker st
             } finally {
                 await node.destroy();
             }
+            expect(SubscribeManager.subscribes.has(`${adapter.namespace}.${aqara}.commands.previewEffect`)).to.equal(
+                false,
+            );
         });
     }).timeout(20000);
 });
@@ -405,19 +413,20 @@ describe('64-bit raw attribute states (controller)', () => {
         return writes;
     }
 
-    /** Reports a Breadcrumb change with `breadcrumb` as the value the peer now has */
-    async function reportBreadcrumb(
-        node: GeneralMatterNode,
-        peer: ClientNode,
-        breadcrumb: number | bigint,
-    ): Promise<void> {
-        const endpoint = peer.endpoints.for(0);
-        const commissioning = Object.values(endpoint.behaviors.supported).find(
+    function commissioningBehavior(peer: ClientNode): ClusterBehavior.Type {
+        const commissioning = Object.values(peer.endpoints.for(0).behaviors.supported).find(
             Type => ClusterBehavior.is(Type) && Type.cluster.id === 0x0030,
         );
         if (commissioning === undefined || !ClusterBehavior.is(commissioning)) {
             throw new Error('the root endpoint has no GeneralCommissioning cluster');
         }
+        return commissioning;
+    }
+
+    /** Reports a Breadcrumb change with `breadcrumb` as the value the peer now has */
+    async function reportBreadcrumb(node: GeneralMatterNode, peer: ClientNode, breadcrumb: unknown): Promise<void> {
+        const endpoint = peer.endpoints.for(0);
+        const commissioning = commissioningBehavior(peer);
         Object.defineProperty(endpoint, 'stateOf', { value: () => ({ breadcrumb }), configurable: true });
         await node.handleChangedAttributes(endpoint, commissioning, ['breadcrumb']);
     }
@@ -526,6 +535,175 @@ describe('64-bit raw attribute states (controller)', () => {
                 }
             },
             { breadcrumb: UINT64_MAX, activePower: 0 },
+        );
+    }).timeout(20000);
+
+    it('shows the latest value of a report that arrives before the state object exists', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                const endpoint = peer.endpoints.for(0);
+                const commissioningId = commissioningBehavior(peer).id;
+                // Setup reads the cluster state after it created the object; this one follows the report below
+                let breadcrumb: number | bigint = 5;
+                const maybeStateOf = endpoint.maybeStateOf.bind(endpoint);
+                Object.defineProperty(endpoint, 'maybeStateOf', {
+                    value: (type: string) => {
+                        const state = maybeStateOf(type);
+                        if (type !== commissioningId || state === undefined) {
+                            return state;
+                        }
+                        return new Proxy(state, {
+                            get: (target, property) => (property === '0' ? breadcrumb : Reflect.get(target, property)),
+                        });
+                    },
+                });
+                const extendObjectAsync = adapter.extendObjectAsync.bind(adapter);
+                let reported = false;
+                adapter.extendObjectAsync = async (id, obj) => {
+                    if (id === breadcrumbId && !reported && !adapter.objects.has(id)) {
+                        reported = true;
+                        breadcrumb = UINT64_MAX;
+                        await reportBreadcrumb(node, peer, UINT64_MAX);
+                    }
+                    await extendObjectAsync(id, obj);
+                };
+                try {
+                    await node.applyConfiguration(configuration, true);
+                    expect(reported, 'the report came in before the object existed').to.equal(true);
+                    expect(adapter.partialObjects).to.deep.equal([]);
+                    expect(adapter.writesWithoutObject).to.deep.equal([]);
+                    expect(adapter.objects.get(breadcrumbId)?.common.name).to.equal('breadcrumb');
+                    expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('mixed');
+                    expect(adapter.states.get(breadcrumbId)?.val).to.equal('18446744073709551615');
+                    expect(adapter.typeMismatches).to.deep.equal([]);
+                } finally {
+                    await node.destroy();
+                }
+            },
+            { breadcrumb: 5, activePower: 0 },
+        );
+    }).timeout(20000);
+
+    it('shows the value a report changed in the peer state while the state object is created', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                const initializer = peer.env.get(EndpointInitializer);
+                if (!(initializer instanceof ClientEndpointInitializer)) {
+                    throw new Error('the peer has no client endpoint initializer');
+                }
+                const extendObjectAsync = adapter.extendObjectAsync.bind(adapter);
+                let reported = false;
+                adapter.extendObjectAsync = async (id, obj) => {
+                    if (id === breadcrumbId && !reported && !adapter.objects.has(id)) {
+                        reported = true;
+                        // The path a report from the peer takes into the client cache
+                        await initializer.structure.applyWireChanges([
+                            {
+                                kind: 'update',
+                                node: peer.id,
+                                endpoint: 0,
+                                version: 7,
+                                behavior: commissioningBehavior(peer).id,
+                                changes: { breadcrumb: 42 },
+                            },
+                        ]);
+                        await node.handleChangedAttributes(peer.endpoints.for(0), commissioningBehavior(peer), [
+                            'breadcrumb',
+                        ]);
+                    }
+                    await extendObjectAsync(id, obj);
+                };
+                try {
+                    await node.applyConfiguration(configuration, true);
+                    expect(reported, 'the report came in before the object existed').to.equal(true);
+                    const commissioning: Record<string, unknown> = peer.endpoints
+                        .for(0)
+                        .stateOf(commissioningBehavior(peer));
+                    expect(commissioning.breadcrumb, 'the peer state holds the report').to.equal(42);
+                    expect(adapter.writesWithoutObject).to.deep.equal([]);
+                    expect(adapter.states.get(breadcrumbId)?.val).to.equal(42);
+                } finally {
+                    await node.destroy();
+                }
+            },
+            { breadcrumb: 5, activePower: 0 },
+        );
+    }).timeout(20000);
+
+    it('writes no event state before its object exists', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const raw = new RawClusterStates(
+                    adapter as unknown as MatterAdapter,
+                    String(PEER_NODE_ID),
+                    'plug',
+                    () => ({ exposeMatterSystemClusterData: true, exposeMatterApplicationClusterData: true }),
+                );
+                const deviceId = `controller.${PEER_NODE_ID}.RootNode-0`;
+                const startUpId = `${deviceId}.data.0.0x0028.events.startUp`;
+                const extendObjectAsync = adapter.extendObjectAsync.bind(adapter);
+                let triggered = false;
+                adapter.extendObjectAsync = async (id, obj) => {
+                    if (id === startUpId && !triggered) {
+                        triggered = true;
+                        await raw.applyTriggeredEvent(0, 0x0028, 0, 'startUp', [{ softwareVersion: 1 }]);
+                    }
+                    await extendObjectAsync(id, obj);
+                };
+                try {
+                    await raw.setupEndpoint(peer.endpoints.for(0), deviceId);
+                    expect(triggered, 'the event came in before the object existed').to.equal(true);
+                    expect(adapter.writesWithoutObject).to.deep.equal([]);
+
+                    await raw.applyTriggeredEvent(0, 0x0028, 0, 'startUp', [{ softwareVersion: 2 }]);
+                    expect(adapter.states.get(startUpId)?.val).to.contain('"softwareVersion":2');
+                } finally {
+                    await raw.unsubscribeAll();
+                    raw.clear();
+                }
+            },
+            { breadcrumb: 5, activePower: 0 },
+        );
+    }).timeout(20000);
+
+    it('writes null, not NaN, for a value that is no number to a number state', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                try {
+                    await node.applyConfiguration(configuration, true);
+                    await reportBreadcrumb(node, peer, 'abc');
+                    expect(adapter.objects.get(breadcrumbId)?.common.type).to.equal('number');
+                    expect(adapter.states.get(breadcrumbId)?.val).to.equal(null);
+                    expect(adapter.typeMismatches).to.deep.equal([]);
+                } finally {
+                    await node.destroy();
+                }
+            },
+            { breadcrumb: 5, activePower: 0 },
+        );
+    }).timeout(20000);
+
+    it('subscribes an attribute the peer lists twice once and releases it on destroy', async () => {
+        await withEvePeer(
+            async (peer, adapter) => {
+                const node = new GeneralMatterNode(adapter as unknown as MatterAdapter, peer, {}, () => false);
+                const subscribed = `${adapter.namespace}.${breadcrumbId}`;
+                try {
+                    await node.applyConfiguration(configuration, true);
+                    expect(SubscribeManager.subscribes.get(subscribed)).to.have.length(1);
+                } finally {
+                    await node.destroy();
+                }
+                expect(SubscribeManager.subscribes.has(subscribed)).to.equal(false);
+            },
+            {
+                breadcrumb: 5,
+                activePower: 0,
+                commissioningAttributeList: [0, 0, 65528, 65529, 65531, 65532, 65533],
+            },
         );
     }).timeout(20000);
 });

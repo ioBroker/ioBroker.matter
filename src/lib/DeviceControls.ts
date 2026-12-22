@@ -43,6 +43,9 @@ export interface DeviceControlsHost {
     setForeignStateAsync(id: string, state: ioBroker.StateValue, ack: boolean): Promise<unknown>;
 }
 
+/** Milliseconds between two pictures on the card of a camera that does not save power. */
+export const CARD_PICTURE_INTERVAL_MS = 120_000;
+
 /** The arrow and zoom buttons of a camera that moves mechanically, by the axis they move. */
 const PTZ_BUTTONS: readonly {
     id: string;
@@ -113,13 +116,14 @@ export class DeviceControls {
     }
 
     /**
-     * The controls of a camera. The card of a sleeping (ICD) camera asks for a picture only on a click.
+     * The controls of a camera. The card asks for a new picture every {@link CARD_PICTURE_INTERVAL_MS}; with
+     * `savesPower` (a sleeping or battery powered camera) only on a click.
      *
      * dm-utils keeps the controls of a card until it reloads, while a new configuration of the node maps the camera
      * again. So the picture, the steps and the preset moves go to `current()`, the camera as it is mapped at the
      * request. Which controls the card has, the preset options and the motion state come from the camera at this call.
      */
-    camera(current: () => CameraControlSource | undefined, sleepy: boolean): MatterDeviceControl[] {
+    camera(current: () => CameraControlSource | undefined, savesPower: boolean): MatterDeviceControl[] {
         const controls = new Array<MatterDeviceControl>();
         const camera = current();
         if (camera === undefined) {
@@ -131,7 +135,7 @@ export class DeviceControls {
                 type: 'info',
                 role: 'link.camera',
                 needsConnection: true,
-                refreshInterval: sleepy ? 0 : undefined,
+                refreshInterval: savesPower ? 0 : CARD_PICTURE_INTERVAL_MS,
                 getStateHandler: () => this.#picture(current()),
             });
         }

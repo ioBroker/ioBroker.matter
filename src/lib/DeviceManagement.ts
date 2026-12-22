@@ -356,7 +356,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
                     isConnected,
                     connectionType,
                     backgroundColor,
-                    ioNode.icd !== undefined,
+                    ioNode.icd !== undefined || ClientNodePhysicalProperties(ioNode.node).isBatteryPowered,
                     () => this.#adapter.controllerNode?.nodes.get(id)?.devices.get(endpointId),
                 );
                 res.push(deviceInfo);
@@ -381,7 +381,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
         nodeConnected: boolean,
         nodeConnectionType: ConfigConnectionType,
         backgroundColor: 'primary' | 'secondary',
-        sleepy: boolean,
+        savesPower: boolean,
         current: () => GenericDeviceToIoBroker | undefined,
     ): DeviceInfo<string> {
         const icon = device.iconDeviceType;
@@ -437,7 +437,7 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
             });
         }
 
-        const controls = this.#getDeviceControls(device, sleepy, current);
+        const controls = this.#getDeviceControls(device, savesPower, current);
         if (controls.length) {
             data.controls = controls;
         }
@@ -448,14 +448,14 @@ class MatterAdapterDeviceManagement extends DeviceManagement<MatterAdapter> {
     /** `current` gives the device as the controller maps it now: a new configuration or a rebuild maps it again. */
     #getDeviceControls(
         device: GenericDeviceToIoBroker,
-        sleepy: boolean,
+        savesPower: boolean,
         current: () => GenericDeviceToIoBroker | undefined,
     ): MatterDeviceControl[] {
         if (device instanceof CameraToIoBroker) {
             return this.#controls.camera(() => {
                 const camera = current();
                 return camera instanceof CameraToIoBroker ? camera : undefined;
-            }, sleepy);
+            }, savesPower);
         }
         if (device instanceof SpeakerToIoBroker) {
             return this.#controls.speaker(device);

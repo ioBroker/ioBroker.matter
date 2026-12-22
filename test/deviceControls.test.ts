@@ -117,18 +117,18 @@ describe('DeviceControls (device manager cards of cameras and speakers)', () => 
             expect(controls.map(({ id }) => id)).to.deep.equal(['ptzZoomIn', 'ptzZoomOut']);
         });
 
-        it('asks for the picture of a sleeping camera only on a click', () => {
+        it('asks for a picture every 2 minutes, and only on a click for a camera that saves power', () => {
             const host = new FakeHost();
-            const awake = control(
+            const powered = control(
                 new DeviceControls(host).camera(() => new FakeCamera(), false),
                 'picture',
             );
-            const sleepy = control(
+            const savesPower = control(
                 new DeviceControls(host).camera(() => new FakeCamera(), true),
                 'picture',
             );
-            expect(awake.refreshInterval).to.equal(undefined);
-            expect(sleepy.refreshInterval).to.equal(0);
+            expect(powered.refreshInterval).to.equal(120_000);
+            expect(savesPower.refreshInterval).to.equal(0);
         });
 
         it('returns the picture, and an empty one with a debug line when the camera cannot take it', async () => {

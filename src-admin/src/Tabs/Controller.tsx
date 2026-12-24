@@ -217,13 +217,25 @@ class Controller extends Component<ComponentProps, ComponentState> {
 
     async componentDidMount(): Promise<void> {
         this.props.registerMessageHandler(this.onMessage);
+        this.props.socket.registerConnectionHandler(this.onSocketConnection);
+        await this.subscribeStates();
+    }
+
+    /** Also reports the current values to the handler; may be called again to read them anew */
+    private async subscribeStates(): Promise<void> {
         try {
-            // also calls the handler with the current values
             await this.props.socket.subscribeState(this.subscribedStates, this.onStateChange);
         } catch (e) {
             window.alert(I18n.t('Cannot subscribe to states: %s', String(e)));
         }
     }
+
+    /** The socket client renews the subscriptions itself, but does not report what changed while it was disconnected */
+    onSocketConnection = (connected: boolean): void => {
+        if (connected) {
+            void this.subscribeStates();
+        }
+    };
 
     onStateChange = (id: string, state: ioBroker.State | null | undefined): void => {
         if (id === `matter.${this.props.instance}.controller.info.discovering`) {
@@ -248,6 +260,7 @@ class Controller extends Component<ComponentProps, ComponentState> {
             this.controllerLoadTimer = undefined;
         }
         this.props.registerMessageHandler(null);
+        this.props.socket.unregisterConnectionHandler(this.onSocketConnection);
         this.props.socket.unsubscribeState(this.subscribedStates, this.onStateChange);
     }
 

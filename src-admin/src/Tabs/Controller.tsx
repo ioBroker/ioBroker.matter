@@ -182,11 +182,11 @@ class Controller extends Component<ComponentProps, ComponentState> {
 
     private diagnosticsExpiryTimer: ReturnType<typeof setTimeout> | undefined;
 
-    /** Coalesces the reload requests of the backend into one reload of the device list */
+    /** Combines reload requests into one reload of the device list */
     private controllerLoadTimer: ReturnType<typeof setTimeout> | undefined;
 
-    /** Not in the React state: they change often and are only read on demand by `getIcdMode` */
-    private states: Record<string, ioBroker.State> = {};
+    /** ICD mode states by ID. Not in the React state: only read on demand by `getIcdMode` */
+    private icdModeStates: Record<string, ioBroker.State> = {};
 
     private unmounted = false;
 
@@ -209,31 +209,20 @@ class Controller extends Component<ComponentProps, ComponentState> {
         };
     }
 
-    async readStructure(): Promise<void> {
-        const states: Record<string, ioBroker.State> = await this.props.socket.getStates(
-            `matter.${this.props.instance}.controller.*`,
-        );
-        if (this.unmounted) {
-            return;
-        }
-
-        this.states = states;
-        this.setState({
-            discoveryRunning: !!states[`matter.${this.props.instance}.controller.info.discovering`]?.val,
-        });
+    /** The device manager subscribes to the device states it shows itself */
+    private get subscribedStates(): string[] {
+        const controllerId = `matter.${this.props.instance}.controller`;
+        return [`${controllerId}.info.discovering`, `${controllerId}.*.info.icdMode`];
     }
 
     async componentDidMount(): Promise<void> {
         this.props.registerMessageHandler(this.onMessage);
-        return this.readStructure()
-            .catch(e => window.alert(I18n.t('Cannot read structure: %s', String(e))))
-            .then(async () => {
-                if (!this.unmounted) {
-                    await this.props.socket
-                        .subscribeState(`matter.${this.props.instance}.controller.*`, this.onStateChange)
-                        .catch(e => window.alert(I18n.t('Cannot subscribe to states: %s', String(e))));
-                }
-            });
+        try {
+            // also calls the handler with the current values
+            await this.props.socket.subscribeState(this.subscribedStates, this.onStateChange);
+        } catch (e) {
+            window.alert(I18n.t('Cannot subscribe to states: %s', String(e)));
+        }
     }
 
     onStateChange = (id: string, state: ioBroker.State | null | undefined): void => {
@@ -245,9 +234,9 @@ class Controller extends Component<ComponentProps, ComponentState> {
         }
 
         if (state) {
-            this.states[id] = state;
+            this.icdModeStates[id] = state;
         } else {
-            delete this.states[id];
+            delete this.icdModeStates[id];
         }
     };
 
@@ -259,18 +248,18 @@ class Controller extends Component<ComponentProps, ComponentState> {
             this.controllerLoadTimer = undefined;
         }
         this.props.registerMessageHandler(null);
-        this.props.socket.unsubscribeState(`matter.${this.props.instance}.controller.*`, this.onStateChange);
+        this.props.socket.unsubscribeState(this.subscribedStates, this.onStateChange);
     }
 
     onMessage = (message: GUIMessage | null): void => {
         if (message?.command === 'reconnect' || message?.command === 'updateController') {
-            // refresh the list of devices; a running timer is kept, so steady messages cannot postpone the reload
+            // refresh the list of devices; the backend already limits how often it sends `updateController`
             this.controllerLoadTimer ??= setTimeout(() => {
                 this.controllerLoadTimer = undefined;
                 this.setState(prev => ({
                     triggerControllerLoad: prev.triggerControllerLoad > 5000 ? 1 : prev.triggerControllerLoad + 1,
                 }));
-            }, 500);
+            }, 50);
         } else if (message?.command === 'discoveredDevice') {
             if (message.device && this.onDiscoveryMessageHandler) {
                 this.onDiscoveryMessageHandler(message.device);
@@ -689,7 +678,7 @@ class Controller extends Component<ComponentProps, ComponentState> {
      * network graph's "refresh connections" dialog to tell Long Idle Time peers apart.
      */
     getIcdMode = (nodeId: string): IcdMode | undefined => {
-        const val = this.states[`matter.${this.props.instance}.controller.${nodeId}.info.icdMode`]?.val;
+        const val = this.icdModeStates[`matter.${this.props.instance}.controller.${nodeId}.info.icdMode`]?.val;
         return isIcdMode(val) ? val : undefined;
     };
 

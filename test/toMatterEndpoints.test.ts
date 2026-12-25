@@ -44,6 +44,7 @@ import { ContactToMatter } from '../src/matter/to-matter/ContactToMatter';
 import { IoRvcOperationalStateServer } from '../src/matter/behaviors/EventedRvcServers';
 import { FanToMatter } from '../src/matter/to-matter/FanToMatter';
 import { FlowToMatter } from '../src/matter/to-matter/FlowToMatter';
+import { MotionToMatter } from '../src/matter/to-matter/MotionToMatter';
 import { PressureToMatter } from '../src/matter/to-matter/PressureToMatter';
 import { PumpToMatter } from '../src/matter/to-matter/PumpToMatter';
 import { VacuumCleanerToMatter } from '../src/matter/to-matter/VacuumCleanerToMatter';
@@ -1729,6 +1730,22 @@ describe('to-matter converters for type-detector v6 device types', function () {
             const [, pressure] = endpointsOf(mounted);
             expect(pressure.state.pressureMeasurement.measuredValue).to.equal(1013);
         });
+    });
+
+    describe('MotionToMatter', () => {
+        for (const type of [Types.motion, Types.presence]) {
+            it(`exposes a ${type} sensor with brightness as occupancy and light sensor`, async () => {
+                const mounted = await mount(type, { ACTUAL: bool(true), SECOND: num(100, 'lux') });
+                expect(mounted.converter).to.be.instanceOf(MotionToMatter);
+                const [occupancy, light] = endpointsOf(mounted);
+                expect(occupancy.state.occupancySensing.occupancy.occupied).to.equal(true);
+                // 10000 x log10(lux) + 1
+                expect(light.state.illuminanceMeasurement.measuredValue).to.equal(20001);
+
+                await mounted.adapter.pushValue('ACTUAL', false);
+                expect(occupancy.state.occupancySensing.occupancy.occupied).to.equal(false);
+            });
+        }
     });
 
     describe('ContactToMatter', () => {

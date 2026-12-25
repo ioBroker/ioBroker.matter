@@ -480,5 +480,7 @@
     "Talking is not available for this stream": "Talking is not available for this stream",
     "Live view is not supported on this device": "Live view is not supported on this device",
     "Close the current live view first": "Close the current live view first",
-    "The connection to the camera failed. Is the camera reachable from this browser?": "The connection to the camera failed. Is the camera reachable from this browser?"
+    "The connection to the camera failed. Is the camera reachable from this browser?": "The connection to the camera failed. Is the camera reachable from this browser?",
+    "type-presence": "Presence sensor",
+    "type-modeSelect": "Mode selection"
 }

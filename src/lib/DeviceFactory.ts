@@ -49,6 +49,7 @@ import { Window } from './devices/Window';
 import { WindowTilt } from './devices/WindowTilt';
 import { Illuminance } from './devices/Illuminance';
 import { Percentage } from './devices/Percentage';
+import { Presence } from './devices/Presence';
 import { Pressure } from './devices/Pressure';
 import { Pump } from './devices/Pump';
 
@@ -86,7 +87,9 @@ const types: { [key in Types]: ClassExtends<GenericDevice> | null } = {
     [Types.location]: Location,
     [Types.locationOne]: LocationOne,
     [Types.media]: Media,
+    [Types.modeSelect]: null,
     [Types.motion]: Motion,
+    [Types.presence]: Presence,
     [Types.rgb]: Rgb,
     [Types.ct]: Ct,
     [Types.rgbSingle]: RgbSingle,

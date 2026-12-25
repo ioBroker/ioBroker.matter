@@ -56,6 +56,7 @@ export const SUPPORTED_DEVICES: Types[] = [
     Types.light,
     Types.lock,
     Types.motion,
+    Types.presence,
     Types.pressure,
     Types.pump,
     Types.rgb,

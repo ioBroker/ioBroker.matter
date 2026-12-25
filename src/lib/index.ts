@@ -32,6 +32,7 @@ import { LocationOne } from './devices/LocationOne';
 import { Lock } from './devices/Lock';
 import { Media } from './devices/Media';
 import { Motion } from './devices/Motion';
+import { Presence } from './devices/Presence';
 import { Pressure } from './devices/Pressure';
 import { Pump } from './devices/Pump';
 import { Rgb } from './devices/Rgb';
@@ -86,6 +87,7 @@ export {
     Lock,
     Media,
     Motion,
+    Presence,
     Pressure,
     Pump,
     Rgb,

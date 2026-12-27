@@ -1,4 +1,4 @@
-import { type MaybePromise } from '@matter/main';
+import type { MaybePromise } from '@matter/main';
 import { OnOffPlugInUnitRequirements } from '@matter/main/devices';
 import { notifyIoBroker } from './notifyIoBroker';
 

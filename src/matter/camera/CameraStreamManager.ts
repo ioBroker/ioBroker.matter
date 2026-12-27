@@ -599,7 +599,8 @@ type FreedRoom = UnevictedRoom | EvictedRoom;
  * or the scope's give-back. `undefined`: the allocate failed or the camera answered with a stream it held.
  */
 type FreedVideoRoom =
-    UnevictedRoom | (EvictedRoom & { readonly restore: () => Promise<AllocatedVideoStream | undefined> });
+    | UnevictedRoom
+    | (EvictedRoom & { readonly restore: () => Promise<AllocatedVideoStream | undefined> });
 
 export interface StartStreamResult {
     webRtcSessionId: number;

@@ -8,7 +8,8 @@ const MAX_KELVIN = 20_000;
 
 /** Colour modes in which the colour of a light is not given by its colour temperature. */
 export type NonTemperatureColorMode =
-    ColorControl.ColorMode.CurrentHueAndCurrentSaturation | ColorControl.ColorMode.CurrentXAndCurrentY;
+    | ColorControl.ColorMode.CurrentHueAndCurrentSaturation
+    | ColorControl.ColorMode.CurrentXAndCurrentY;
 
 const ENHANCED_COLOR_MODES: Record<NonTemperatureColorMode, ColorControl.EnhancedColorMode> = {
     [ColorControl.ColorMode.CurrentHueAndCurrentSaturation]:

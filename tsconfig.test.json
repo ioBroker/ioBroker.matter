@@ -8,13 +8,6 @@
         "skipLibCheck": true,
         "rootDir": "./test"
     },
-    "ts-node": {
-        "compilerOptions": {
-            "module": "node16",
-            "moduleResolution": "node16"
-        },
-        "transpileOnly": true
-    },
     "include": ["test/**/*.ts"],
     "exclude": ["node_modules/**"]
 }

@@ -451,7 +451,11 @@ export type CameraStreamKind = 'video' | 'audio' | 'snapshot';
  * - `node_removed`: the node was removed from the fabric.
  */
 export type CameraSessionEndCause =
-    'peer' | 'other_connection' | 'camera_restarted' | 'camera_dropped' | 'node_removed';
+    | 'peer'
+    | 'other_connection'
+    | 'camera_restarted'
+    | 'camera_dropped'
+    | 'node_removed';
 
 /** The `camera_session_ended` payload. */
 export interface CameraSessionEndedData {

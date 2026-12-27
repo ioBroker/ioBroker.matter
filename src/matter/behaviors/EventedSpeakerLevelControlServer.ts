@@ -1,4 +1,4 @@
-import { type Behavior, type Duration, type MaybePromise, type Transitions } from '@matter/main';
+import type { Behavior, Duration, MaybePromise, Transitions } from '@matter/main';
 import { SpeakerRequirements } from '@matter/main/devices';
 import type { LevelControl } from '@matter/main/clusters';
 import { notifyIoBroker } from './notifyIoBroker';

@@ -41,11 +41,8 @@ jobs:
             - name: Install Dependencies
               run: npm ci && cd src-admin && npm ci
 
-            - name: Lint TypeScript backend code
+            - name: Lint backend and frontend code
               run: npm run lint
-
-            - name: Lint TypeScript frontend code
-              run: npm run lint-frontend
 
             - name: Build
               run: npm run build

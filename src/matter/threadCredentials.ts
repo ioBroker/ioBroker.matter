@@ -1,6 +1,6 @@
 import { Bytes, Logger } from '@matter/main';
 import { OperationalDataset } from '@matter/main/protocol';
-import { type ThreadCredentialsRegistry } from '@matter/thread-br-client';
+import type { ThreadCredentialsRegistry } from '@matter/thread-br-client';
 
 const logger = Logger.get('ThreadCredentials');
 

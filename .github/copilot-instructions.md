@@ -31,8 +31,8 @@ This is an ioBroker adapter for integrating Matter devices into the ioBroker hom
 
 ### Build & Development Tools
 - **TypeScript Compiler**: tsc
-- **Linting**: ESLint with @iobroker/eslint-config
-- **Formatting**: Prettier
+- **Linting**: Oxlint with @iobroker/ox-config
+- **Formatting**: Oxfmt with @iobroker/ox-config
 - **Testing**: Mocha with @iobroker/testing
 - **CI/CD**: GitHub Actions
 
@@ -83,7 +83,7 @@ This is an ioBroker adapter for integrating Matter devices into the ioBroker hom
 ├── build/                        # Compiled backend code
 ├── admin/                        # Compiled frontend assets
 ├── test/                         # Test files
-├── tasks.ts                      # Custom build scripts (run via ts-node)
+├── tasks.ts                      # Custom build scripts (run via tsx)
 └── io-package.json               # ioBroker adapter metadata
 ```
 
@@ -93,7 +93,7 @@ This is an ioBroker adapter for integrating Matter devices into the ioBroker hom
 - Use TypeScript strict mode
 - Prefer explicit type annotations for public APIs
 - Use async/await over Promises when possible
-- Follow ESLint rules from @iobroker/eslint-config
+- Follow the Oxlint rules from @iobroker/ox-config
 - Use camelCase for variables and functions, PascalCase for classes and types
 
 ### React Frontend
@@ -129,8 +129,7 @@ cd src-admin && npm ci    # Install frontend dependencies
 npm run build            # Build everything (backend + frontend)
 npm run build:ts         # Build only TypeScript backend
 npm run build:gui        # Build only React frontend
-npm run lint             # Lint backend code
-npm run lint-frontend    # Lint frontend code
+npm run lint             # Lint backend and frontend code, check the format
 npm test                 # Run tests
 npm run dev-server       # Start development server
 ```
@@ -143,7 +142,7 @@ npm run 2-build   # Build frontend with Vite
 npm run 3-copy    # Copy files to admin directory
 npm run 4-patch   # Patch HTML files for ioBroker
 ```
-`tasks.ts` is executed with `ts-node --project tsconfig.tasks.json` so it runs on the minimum supported Node.js
+`tasks.ts` is executed with `tsx --tsconfig tsconfig.tasks.json` so it runs on the minimum supported Node.js
 (no native TypeScript stripping required).
 
 ## Key Architectural Patterns

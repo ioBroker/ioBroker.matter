@@ -25,12 +25,8 @@
     "scripts": {
         "start": "vite --host",
         "build": "vite build",
-        "lint": "eslint -c eslint.config.mjs",
         "check-ts": "tsc --noEmit --checkJS false",
         "tsc": "tsc --project tsconfig.json"
-    },
-    "eslintConfig": {
-        "extends": "react-app"
     },
     "homepage": ".",
     "browserslist": [

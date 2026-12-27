@@ -3,7 +3,7 @@
  * plus the device types it does not map yet.
  *
  * Run as its own process so it is a real Matter peer on the network:
- *   npx ts-node --project tsconfig.test.json test/fixtures/TestBridgeDevice.ts --storage-path=<path> --port=<port>
+ *   npx tsx --tsconfig tsconfig.test.json test/fixtures/TestBridgeDevice.ts --storage-path=<path> --port=<port>
  */
 
 import {

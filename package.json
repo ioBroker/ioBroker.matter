@@ -46,7 +46,7 @@
     "@iobroker/dev-server": "^0.8.0",
     "@iobroker/legacy-testing": "^4.0.2",
     "@iobroker/ox-config": "^0.1.1",
-    "@iobroker/testing": "^6.3.4",
+    "@iobroker/testing": "^6.3.6",
     "@iobroker/types": "^7.2.5",
     "@tsconfig/node22": "^22.0.8",
     "@types/jsonwebtoken": "^9.0.10",

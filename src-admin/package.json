@@ -9,7 +9,7 @@
         "@iobroker/gui-components": "^10.4.14",
         "@iobroker/type-detector": "^6.2.0",
         "@mdi/js": "^7.4.47",
-        "@types/react": "^19.3.3",
+        "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.3.1",
         "@yudiel/react-qr-scanner": "^2.6.0",

@@ -38,6 +38,6 @@
         "useUnknownInCatchVariables": false,
         "types": ["@iobroker/types", "mocha"]
     },
-    "include": ["src/**/*.ts", "test/**/*.ts", "./.eslintrc.js"],
+    "include": ["src/**/*.ts", "test/**/*.ts"],
     "exclude": ["build/**", "node_modules/**", "src-admin/**"]
 }

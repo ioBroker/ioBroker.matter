@@ -66,8 +66,8 @@ export function startBridgeFixture(storagePath: string, port: number, verbose = 
     const child = spawn(
         'npx',
         [
-            'ts-node',
-            '--project',
+            'tsx',
+            '--tsconfig',
             'tsconfig.test.json',
             'test/fixtures/TestBridgeDevice.ts',
             `--storage-path=${storagePath}`,
@@ -75,7 +75,7 @@ export function startBridgeFixture(storagePath: string, port: number, verbose = 
         ],
         {
             cwd: process.cwd(),
-            // Own process group so the npx/ts-node/node chain can be killed as a unit.
+            // Own process group so the npx/tsx/node chain can be killed as a unit.
             detached: true,
             stdio: ['pipe', 'pipe', 'pipe'],
         },
@@ -144,7 +144,7 @@ export function waitForBridgeReady(child: ChildProcess, timeoutMs = 90_000, sett
     });
 }
 
-/** Kills the fixture's whole process group so the npx/ts-node children cannot outlive the test run. */
+/** Kills the fixture's whole process group so the npx/tsx children cannot outlive the test run. */
 export async function stopBridgeFixture(child: ChildProcess | undefined, timeoutMs = 5_000): Promise<void> {
     if (!child) {
         return;

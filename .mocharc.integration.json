@@ -1,7 +1,7 @@
 {
     "require": [
         "./test/mocha.setup.js",
-        "ts-node/register",
+        "tsx/cjs",
         "./test/rootHooks.ts"
     ],
     "spec": "test/integration/*.integration.ts",

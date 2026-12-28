@@ -354,7 +354,6 @@ abstract class BaseNetworkGraph<
      * Clear stored edge colors when graph is updated (nodes/edges are recreated).
      * Call this at the beginning of updateGraph() in subclasses.
      */
-    // eslint-disable-next-line react/no-unused-class-component-methods
     protected clearOriginalEdgeColors(): void {
         this.originalEdgeColors.clear();
     }
@@ -365,7 +364,6 @@ abstract class BaseNetworkGraph<
      * physics or make the graph jump in from the center. Only new ids are placed; dropped ids removed.
      * Ends by re-applying the current selection to the new graph.
      */
-    // eslint-disable-next-line react/no-unused-class-component-methods
     protected applyGraphData(nodes: NetworkGraphNode[], edges: NetworkGraphEdge[]): void {
         if (!this.nodesDataSet || !this.edgesDataSet) {
             return;
@@ -396,7 +394,6 @@ abstract class BaseNetworkGraph<
         this.updateGraph();
     }
 
-    // eslint-disable-next-line react/no-unused-class-component-methods
     public fit(): void {
         this.network?.fit({
             animation: {
@@ -409,7 +406,6 @@ abstract class BaseNetworkGraph<
     /**
      * Zooms in by 20%.
      */
-    // eslint-disable-next-line react/no-unused-class-component-methods
     public zoomIn(): void {
         if (!this.network) {
             return;
@@ -427,7 +423,6 @@ abstract class BaseNetworkGraph<
     /**
      * Zooms out by 20%.
      */
-    // eslint-disable-next-line react/no-unused-class-component-methods
     public zoomOut(): void {
         if (!this.network) {
             return;
@@ -445,7 +440,6 @@ abstract class BaseNetworkGraph<
     /**
      * Returns whether physics simulation is currently enabled.
      */
-    // eslint-disable-next-line react/no-unused-class-component-methods
     public get physicsEnabled(): boolean {
         return this.state.physicsEnabled;
     }
@@ -509,7 +503,7 @@ abstract class BaseNetworkGraph<
     /**
      * Get node color based on connection state
      */
-    // eslint-disable-next-line class-methods-use-this, react/no-unused-class-component-methods
+    // eslint-disable-next-line class-methods-use-this
     protected getNodeColor(isConnected: boolean, isOffline?: boolean): string | { background: string; border: string } {
         if (isOffline || !isConnected) {
             return {

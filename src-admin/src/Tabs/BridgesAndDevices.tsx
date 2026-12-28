@@ -567,7 +567,6 @@ class BridgesAndDevices<TProps extends BridgesAndDevicesProps, TState extends Br
         );
     }
 
-    // eslint-disable-next-line react/no-unused-class-component-methods
     getBlinkingSx(uuid: string): Record<string, any> | undefined {
         return this.props.identifyUuids.find(it => it.uuid === uuid)
             ? {
@@ -599,7 +598,6 @@ class BridgesAndDevices<TProps extends BridgesAndDevicesProps, TState extends Br
         return false;
     }
 
-    // eslint-disable-next-line react/no-unused-class-component-methods
     renderProcessOverlay(uuid: string, deleted?: boolean): React.JSX.Element | null {
         const processing = this.getInProcessing(uuid);
         if (!processing && !deleted) {

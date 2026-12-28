@@ -69,11 +69,8 @@ npm run build:gui
 # Run tests
 npm test
 
-# Lint backend
+# Lint backend and frontend, and check the format
 npm run lint
-
-# Lint frontend
-npm run lint-frontend
 
 # Format code
 npm run format
@@ -271,17 +268,14 @@ Cross-project imports will:
 **IMPORTANT: Always run these checks after making changes:**
 
 ```bash
-# After backend changes
+# After backend and frontend changes, always in the root directory
 npm run lint
-
-# After frontend changes (src-admin/)
-npm run lint-frontend
 
 # Build to verify compilation
 npm run build
 ```
 
-The frontend linter (`npm run lint-frontend`) uses ESLint with Prettier and must pass before committing any frontend code changes.
+`npm run lint` uses Oxlint and Oxfmt (`@iobroker/ox-config`) and must pass before committing any code changes. `npm run format` fixes the format. Do not start Oxlint in `src-admin/`: the rules that need type information are off there.
 
 ### Adding New Device Type
 

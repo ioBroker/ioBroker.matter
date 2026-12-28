@@ -79,7 +79,8 @@ export function videoCallerBounds(limits: SelectedVideoCodecLimits, hints: Video
 
 /** A demanded track must not be answered with a null track and no error. */
 export type TrackRequest<Hints> =
-    { readonly state: 'declined' | 'deferred' } | { readonly state: 'demanded'; readonly hints: Hints };
+    | { readonly state: 'declined' | 'deferred' }
+    | { readonly state: 'demanded'; readonly hints: Hints };
 
 export function trackRequest<Hints>(stated: Hints | false | undefined): TrackRequest<Hints> {
     if (stated === false) {

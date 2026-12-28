@@ -55,7 +55,7 @@
     "colorette": "^2.0.20",
     "cross-env": "^10.1.0",
     "esbuild": "^0.28.2",
-    "puppeteer": "^24.43.1",
+    "puppeteer": "^26.3.0",
     "tsx": "^4.23.16"
   },
   "bugs": {

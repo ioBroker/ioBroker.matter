@@ -103,6 +103,7 @@ async function matterDeviceFabric(
             ToMatter = LockToMatter;
             break;
         case Types.motion:
+        case Types.presence:
             ToMatter = MotionToMatter;
             break;
         case Types.pressure:

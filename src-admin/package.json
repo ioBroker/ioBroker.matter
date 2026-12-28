@@ -7,7 +7,7 @@
         "@emotion/styled": "^11.14.1",
         "@iobroker/dm-gui-components": "^10.2.0",
         "@iobroker/gui-components": "^10.4.14",
-        "@iobroker/type-detector": "^6.2.0",
+        "@iobroker/type-detector": "^6.4.0",
         "@mdi/js": "^7.4.47",
         "@types/react": "^19.3.3",
         "@types/react-dom": "^19.3.0",

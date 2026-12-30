@@ -1288,7 +1288,7 @@ export class MatterAdapter extends Adapter {
                     // delete bridge
                     this.log.info(`Delete bridge "${object.native.uuid}" because deleted in the frontend.`);
                     await this.deleteBridgeOrDevice('bridge', object._id, object.native.uuid);
-                    await this.delObjectAsync(object._id);
+                    await this.delObjectAsync(object._id, { recursive: true });
                 } else if (
                     object.native.enabled !== false &&
                     object.native.list?.length &&

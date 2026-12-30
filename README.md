@@ -191,6 +191,7 @@ Tests are located in the `test/` directory and use tsx for direct TypeScript exe
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) Improved the performance of the controller tab with many devices
+* (@Voodoo2man) Remove leftover child data points when a Matter bridge is deleted.
 
 ### 1.4.2 (2026-12-22)
 * (@Apollon77) Controller: Added the speed level (percent) and airflow direction of the fan of room air conditioners. SPEED now offers only the fan steps the air conditioner supports

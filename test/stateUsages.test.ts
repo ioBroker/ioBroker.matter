@@ -207,8 +207,8 @@ describe('stateUsages', () => {
                 { lang: 'de' },
             );
             expect(usages.map(usage => usage.where)).to.deep.equal([
-                ['Bridge "Wohnzimmer"', 'Name of e1'],
-                ['Gerät "Kitchen $& light"'],
+                ['Bridge „Wohnzimmer“', 'Name of e1'],
+                ['Gerät „Kitchen $& light“'],
             ]);
         });
 

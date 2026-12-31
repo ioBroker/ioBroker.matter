@@ -675,4 +675,4 @@ Tests are located in the `test/` directory and use tsx for direct TypeScript exe
 ## License
 Apache-2.0
 
-Copyright (c) 2023-2026 Denis Haev <dogafox@gmail.com>, Ingo Fischer <github@fischer-ka.de>
+Copyright (c) 2023-2027 Denis Haev <dogafox@gmail.com>, Ingo Fischer <github@fischer-ka.de>

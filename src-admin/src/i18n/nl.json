@@ -35,7 +35,7 @@
     "Camera access is only permitted in secure context. Use HTTPS or localhost rather than HTTP.": "Lokaal scannen van de QR-code is niet mogelijk, omdat ioBroker Admin zonder HTTPS wordt gebruikt.\nDe QR-codescanner van de ioBroker-cloud via de knop hieronder gebruiken of HTTPS voor ioBroker Admin activeren.",
     "Cancel": "Annuleren",
     "Cannot pair device": "Apparaat kan niet worden gekoppeld",
-    "Close": "Sluiten",
+    "Close": "Dichtbij",
     "Cloud Account": "Cloudaccount",
     "Code must start with \"MT:\"": "De code moet beginnen met \"MT:\"",
     "Collapse all": "Alles inklappen",

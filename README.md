@@ -672,6 +672,8 @@ Tests are located in the `test/` directory and use tsx for direct TypeScript exe
 ### 0.0.2 (2023-10-23)
 * (@GermanBluefox) Initial commit
 
+[Older changelogs can be found there](CHANGELOG_OLD.md)
+
 ## License
 Apache-2.0
 

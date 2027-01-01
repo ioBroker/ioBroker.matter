@@ -48,7 +48,7 @@
     "ICD cannot disable other controllers": "Nie można wyłączyć trybu oszczędzania baterii: w tym urządzeniu nadal są zarejestrowane inne kontrolery (liczba: %s). Najpierw należy usunąć urządzenie z tych ekosystemów lub wyłączyć w nich tryb oszczędzania baterii.",
     "ICD confirm resync": "Ponownie zsynchronizować stan trybu oszczędzania baterii? Spowoduje to usunięcie lokalnej rejestracji trybu oszczędzania baterii i rozpoczęcie w tle nowej próby połączenia. Przydatne, gdy urządzenie stale wydaje się offline, choć powinno być osiągalne.",
     "ICD operation already running": "Dla tego urządzenia trwa już operacja trybu oszczędzania baterii. Należy poczekać na jej zakończenie.",
-    "Close": "Zamknij",
+    "Close": "Zamknąć",
     "Current Version": "Bieżąca wersja",
     "Configure device": "Konfiguruj urządzenie",
     "Configure node": "Konfiguruj węzeł",

@@ -33,7 +33,7 @@
     "Bridges": "Mostki",
     "Brightness by ON": "Jasność po włączeniu",
     "Camera access is only permitted in secure context. Use HTTPS or localhost rather than HTTP.": "Lokalne skanowanie kodu QR nie jest możliwe, ponieważ ioBroker Admin jest używany bez HTTPS.\nNależy użyć skanera kodów QR chmury ioBroker za pomocą przycisku poniżej lub włączyć HTTPS dla ioBroker Admin.",
-    "Cancel": "Anuluj",
+    "Cancel": "Anulować",
     "Cannot pair device": "Nie można sparować urządzenia",
     "Close": "Zamknąć",
     "Cloud Account": "Konto w chmurze",

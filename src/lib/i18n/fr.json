@@ -149,7 +149,7 @@
     "The Bridge could not be initialized. Please check the logfile for more information.": "Le bridge n'a pas pu être initialisé. Plus d'informations dans le journal.",
     "Please refer to the error details at the bridged device level.": "Les détails des erreurs figurent au niveau de chaque appareil du bridge.",
     "Bridged Device is in an error state. Fix the error before enabling it again.": "L'appareil du bridge est en état d'erreur. Corriger l'erreur avant de le réactiver.",
-    "Error: %s": "Erreur : %s",
+    "Error: %s": "Les erreurs",
     "Device not created": "Appareil non créé",
     "Error: The device does not exist on this bridge": "Erreur : l'appareil n'existe pas sur ce bridge",
     "Bridge Overview": "Vue d'ensemble du bridge",

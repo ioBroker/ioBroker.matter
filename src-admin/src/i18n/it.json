@@ -35,7 +35,7 @@
     "Camera access is only permitted in secure context. Use HTTPS or localhost rather than HTTP.": "La scansione locale del codice QR non è possibile perché ioBroker Admin viene usato senza HTTPS.\nUsare lo scanner di codici QR del cloud ioBroker con il pulsante qui sotto oppure attivare HTTPS per ioBroker Admin.",
     "Cancel": "Annulla",
     "Cannot pair device": "Impossibile accoppiare il dispositivo",
-    "Close": "Chiudi",
+    "Close": "Vicino",
     "Cloud Account": "Account cloud",
     "Code must start with \"MT:\"": "Il codice deve iniziare con \"MT:\"",
     "Collapse all": "Comprimi tutto",

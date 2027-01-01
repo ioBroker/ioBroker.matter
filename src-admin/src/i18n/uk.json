@@ -113,7 +113,7 @@
     "Matter requires enabled IPv6 protocol on selected interface.": "Для Matter на вибраному інтерфейсі має бути увімкнено протокол IPv6.",
     "Medium": "Середній",
     "More details in the Troubleshooting Guide": "Докладніше – у посібнику з усунення несправностей",
-    "Name": "Назва",
+    "Name": "Ім'я",
     "Network configuration": "Конфігурація мережі",
     "New bridge": "Новий міст",
     "No IPv6 was found on your system!": "У системі не знайдено IPv6!",

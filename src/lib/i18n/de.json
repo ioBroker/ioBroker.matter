@@ -1,6 +1,6 @@
 {
     "A software update is available for this device.": "Ein Software-Update ist für dieses Gerät verfügbar.",
-    "Are you sure?": "Wirklich sicher?",
+    "Are you sure?": "Wirklich fortfahren?",
     "Battery Saver Mode": "Akkusparmodus",
     "Manage Battery Saver Mode": "Akkusparmodus verwalten",
     "Battery Saver Mode is not supported by this device.": "Dieses Gerät unterstützt den Akkusparmodus nicht.",
@@ -126,7 +126,7 @@
     "volume": "Lautstärke",
     "window": "Fenstersensor",
     "windowTilt": "Fenster-Kippsensor",
-    "Check Updates": "Updates prüfen",
+    "Check Updates": "Jetzt auf Updates prüfen",
     "Check for Node updates": "Node-Updates prüfen",
     "Duration unit hours": "h",
     "Duration unit minutes": "min",

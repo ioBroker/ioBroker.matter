@@ -1,6 +1,6 @@
 {
     "A software update is available for this device.": "È disponibile un aggiornamento software per questo dispositivo.",
-    "Are you sure?": "Confermare?",
+    "Are you sure?": "Continuare?",
     "Battery Saver Mode": "Modalità risparmio batteria",
     "Manage Battery Saver Mode": "Gestisci Modalità risparmio batteria",
     "Battery Saver Mode is not supported by this device.": "Questo dispositivo non supporta la Modalità risparmio batteria.",
@@ -126,7 +126,7 @@
     "volume": "Volume",
     "window": "Sensore finestra",
     "windowTilt": "Sensore finestra a ribalta",
-    "Check Updates": "Verifica aggiornamenti",
+    "Check Updates": "Verifica aggiornamenti ora",
     "Check for Node updates": "Verifica aggiornamenti dei nodi",
     "Duration unit hours": "h",
     "Duration unit minutes": "min",

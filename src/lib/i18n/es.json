@@ -1,6 +1,6 @@
 {
     "A software update is available for this device.": "Hay una actualización de software disponible para este dispositivo.",
-    "Are you sure?": "¿Seguro?",
+    "Are you sure?": "¿Continuar?",
     "Battery Saver Mode": "Modo de ahorro de batería",
     "Manage Battery Saver Mode": "Gestionar el modo de ahorro de batería",
     "Battery Saver Mode is not supported by this device.": "Este dispositivo no admite el modo de ahorro de batería.",
@@ -126,7 +126,7 @@
     "volume": "Volumen",
     "window": "Sensor de ventana",
     "windowTilt": "Sensor de ventana oscilobatiente",
-    "Check Updates": "Buscar actualizaciones",
+    "Check Updates": "Buscar actualizaciones ahora",
     "Check for Node updates": "Buscar actualizaciones de nodos",
     "Duration unit hours": "h",
     "Duration unit minutes": "min",

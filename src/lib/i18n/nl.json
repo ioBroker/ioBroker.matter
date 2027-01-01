@@ -48,7 +48,7 @@
     "ICD cannot disable other controllers": "De batterijbesparingsmodus kan niet worden uitgeschakeld: er zijn nog andere controllers bij dit apparaat geregistreerd (aantal: %s). Eerst het apparaat uit deze ecosystemen verwijderen of daar de batterijbesparingsmodus uitschakelen.",
     "ICD confirm resync": "Status van de batterijbesparingsmodus opnieuw synchroniseren? Hierbij wordt de lokale registratie voor de batterijbesparingsmodus verwijderd en op de achtergrond een nieuwe verbindingspoging gestart. Nuttig als het apparaat blijvend offline lijkt, hoewel het bereikbaar zou moeten zijn.",
     "ICD operation already running": "Voor dit apparaat loopt al een bewerking voor de batterijbesparingsmodus. Wachten tot deze is voltooid.",
-    "Close": "Sluiten",
+    "Close": "Dichtbij",
     "Current Version": "Huidige versie",
     "Configure device": "Apparaat configureren",
     "Configure node": "Node configureren",

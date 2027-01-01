@@ -48,7 +48,7 @@
     "ICD cannot disable other controllers": "Impossibile disattivare la Modalità risparmio batteria: altri controller sono ancora registrati su questo dispositivo (numero: %s). Rimuovere prima il dispositivo da questi ecosistemi oppure disattivare lì la Modalità risparmio batteria.",
     "ICD confirm resync": "Risincronizzare lo stato della Modalità risparmio batteria? La registrazione locale della Modalità risparmio batteria viene rimossa e in background viene avviato un nuovo tentativo di connessione. Utile quando il dispositivo resta offline anche se dovrebbe essere raggiungibile.",
     "ICD operation already running": "Per questo dispositivo è già in corso un'operazione della Modalità risparmio batteria. Attendere che termini.",
-    "Close": "Chiudi",
+    "Close": "Vicino",
     "Current Version": "Versione attuale",
     "Configure device": "Configura dispositivo",
     "Configure node": "Configura nodo",

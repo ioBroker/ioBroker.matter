@@ -48,7 +48,7 @@
     "ICD cannot disable other controllers": "No se puede desactivar el modo de ahorro de batería: este dispositivo todavía tiene registrados otros controladores (número: %s). Primero eliminar el dispositivo de esos ecosistemas o desactivar allí el modo de ahorro de batería.",
     "ICD confirm resync": "¿Resincronizar el estado del modo de ahorro de batería? Se elimina el registro local del modo de ahorro de batería y se inicia un nuevo intento de conexión en segundo plano. Útil cuando el dispositivo aparece sin conexión de forma permanente aunque debería estar accesible.",
     "ICD operation already running": "Ya hay una operación del modo de ahorro de batería en curso para este dispositivo. Esperar a que finalice.",
-    "Close": "Cerrar",
+    "Close": "Cerca",
     "Current Version": "Versión actual",
     "Configure device": "Configurar dispositivo",
     "Configure node": "Configurar nodo",

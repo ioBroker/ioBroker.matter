@@ -1,6 +1,6 @@
 {
     "A software update is available for this device.": "Ein Software-Update ist für dieses Gerät verfügbar.",
-    "Are you sure?": "Wirklich fortfahren?",
+    "Are you sure?": "Wirklich sicher?",
     "Battery Saver Mode": "Akkusparmodus",
     "Manage Battery Saver Mode": "Akkusparmodus verwalten",
     "Battery Saver Mode is not supported by this device.": "Dieses Gerät unterstützt den Akkusparmodus nicht.",
@@ -95,7 +95,7 @@
     "Software Update": "Software-Update",
     "Software Update Available": "Software-Update verfügbar",
     "The device should now identify itself for 10 seconds.": "Das Gerät sollte sich nun 10 Sekunden lang identifizieren.",
-    "The node is currently not connected. When you unpair it now you need to factory reset the node to commission again. Are you sure?": "Der Node ist derzeit nicht verbunden. Wird der Node jetzt entkoppelt, muss der Node auf Werkseinstellungen zurückgesetzt werden, bevor er erneut gekoppelt werden kann. Wirklich fortfahren?",
+    "The node is currently not connected. When you unpair it now you need to factory reset the node to commission again. Are you sure?": "Der Node ist derzeit nicht verbunden. Wird der Node jetzt entkoppelt, muss der Node auf Werkseinstellungen zurückgesetzt werden, bevor er erneut gekoppelt werden kann. Wirklich sicher?",
     "Unpair this node": "Diesen Node entkoppeln",
     "Unpairing node...": "Node wird entkoppelt...",
     "Error happened during unpairing. Please check the log.": "Beim Entkoppeln ist ein Fehler aufgetreten. Bitte das Log prüfen.",
